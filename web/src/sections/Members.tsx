@@ -101,7 +101,7 @@ export function Members({ data }: MembersProps) {
           <div className="rt">
             <b>{fmt(data.members.totalActive)}</b> active {data.members.totalActive === 1 ? 'member' : 'members'}
             <br />
-            of <b>{fmt(data.members.totalMembers)}</b> total
+            <b>{fmt(data.members.totalMembers)}</b> current {data.members.totalMembers === 1 ? 'member' : 'members'}
           </div>
         ) : null}
       </div>

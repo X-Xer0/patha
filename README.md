@@ -22,7 +22,7 @@ The dashboard covers nine sections, with rolling **7, 30, 90 day** and **all-tim
 ## Privacy and data policy
 
 - **Metadata only.** Patha never stores message text, attachments, embeds, stickers, or user status strings. It stores Discord IDs, channel names, timestamps, message type flags (reply/attachment/embed/command), emoji identifiers, voice session timings, presence counts, and join/leave events.
-- **Public by design.** The dashboard is public and read-only. Member display names and avatars are shown publicly. Do not deploy it for a community whose members have not agreed to this.
+- **Public by design.** The dashboard is public and read-only. Member display names and avatars are shown publicly, including for former members who sent messages. Do not deploy it for a community whose members have not agreed to this.
 - **Presence** is only sampled as aggregate online/idle/DND/offline counts (for trends) and shown per member **live only**; per-member presence history is never stored.
 - **No login, no cookies, no tracking.** There are no write endpoints. The API and assets are read-only; non-GET/HEAD methods are rejected with `405`.
 - **Deleted messages** are soft-deleted (`deleted_at`) and excluded from all counts except the "Deleted" note in Message mix.

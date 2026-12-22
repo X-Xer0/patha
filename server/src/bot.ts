@@ -706,6 +706,48 @@ export class PathaBot {
     this.knownMembers = fetchedIds;
   }
 
+  /** Resolve public profiles for former members who authored backfilled messages. */
+  private async resolveMissingAuthors(max = 500): Promise<void> {
+    if (!this.client) return;
+    const rows = all<{ id: string }>(
+      this.db,
+      `SELECT DISTINCT m.author_id AS id
+       FROM messages m
+       LEFT JOIN members u ON u.id = m.author_id
+       WHERE u.id IS NULL AND m.author_id <> '' AND m.author_is_bot = 0 AND m.is_webhook = 0
+       LIMIT ?`,
+      max,
+    );
+    if (rows.length === 0) return;
+    let resolved = 0;
+    for (const row of rows) {
+      if (this.stopping || this.fatal) break;
+      try {
+        const user = await this.client.users.fetch(row.id);
+        upsertMember(
+          this.db,
+          {
+            id: user.id,
+            username: user.username ?? null,
+            globalName: user.globalName ?? null,
+            displayName: user.displayName ?? null,
+            avatar: user.avatar ?? null,
+            isBot: Boolean(user.bot),
+            joinedAt: null,
+            isCurrent: false,
+          },
+          Date.now(),
+        );
+        this.knownMembers.add(user.id);
+        resolved++;
+      } catch (err) {
+        log.debug('Former author lookup failed', { id: row.id, error: err });
+      }
+    }
+    log.info('Resolved former message authors', { candidates: rows.length, resolved });
+    if (resolved > 0) this.changed();
+  }
+
   private openInitialVoiceSessions(guild: Guild): void {
     const now = Date.now();
     tx(this.db, () => {
@@ -1328,6 +1370,9 @@ export class PathaBot {
           }
         }
       }
+
+      // 3) Resolve public names/avatars for former members who authored messages.
+      if (!this.stopping && !this.fatal) await this.resolveMissingAuthors();
 
       this.bf = {
         ...this.bf,
