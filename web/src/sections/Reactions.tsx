@@ -231,7 +231,7 @@ export function Reactions({ data }: ReactionsProps) {
               ))}
             </ul>
           ) : (
-            <p className="mini-empty">No reactions recorded yet.</p>
+            <p className="mini-empty">Reaction givers are counted from live activity.</p>
           )}
         </div>
       </div>

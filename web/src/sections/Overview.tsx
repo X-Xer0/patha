@@ -115,7 +115,9 @@ export function Overview({ data, live, now, onRangeChange }: OverviewProps) {
       }
     }
     if (ov.peak && ov.peak.messages > 0) {
-      deckParts.push(`Busiest day: ${weekdayDay(ov.peak.day)} with ${fmt(ov.peak.messages)} messages.`);
+      const peakYear = ov.peak.day.slice(0, 4);
+      const peakWhen = weekdayDay(ov.peak.day) + (peakYear !== range.to.slice(0, 4) ? `, ${peakYear}` : '');
+      deckParts.push(`Busiest day: ${peakWhen} with ${fmt(ov.peak.messages)} messages.`);
     }
     if (ov.voiceSeconds.current > 0) {
       deckParts.push(`Voice time: ${hm(ov.voiceSeconds.current)}.`);
@@ -311,7 +313,11 @@ export function Overview({ data, live, now, onRangeChange }: OverviewProps) {
           <div className="rv">
             <b>
               {fmt(ov.activeMembers.current)}
-              <small>of {fmt(ov.membersTotal)}</small>
+              <small>
+                {ov.activeMembers.current > ov.membersTotal
+                  ? 'incl. former members'
+                  : `of ${fmt(ov.membersTotal)}`}
+              </small>
             </b>
           </div>
           <div className="rd">

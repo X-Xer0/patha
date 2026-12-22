@@ -397,10 +397,11 @@ export function App() {
           <div>
             <div className="k">How to read it</div>
             <p>
-              Ranges are rolling windows ending today in IST (Asia/Kolkata, UTC+5:30) and are compared with the previous window of
-              equal length. Messages count human members; bots and webhooks appear only in the message mix. An active day means
-              at least one message or voice time that day. Message history is backfilled from Discord; voice, joins, leaves,
-              reactions and presence are tracked live from launch. Member display names and avatars are public on this dashboard.
+              Ranges are rolling windows ending today in IST (Asia/Kolkata, UTC+5:30) and are compared with the
+              previous window of equal length. Messages count human members; bots and webhooks appear only in the
+              message mix. An active day means at least one message or voice time that day. Message history and
+              reaction counts are backfilled from Discord; voice, joins, leaves, reaction authors and presence are
+              tracked live from launch. Member display names and avatars are public on this dashboard.
             </p>
           </div>
           <div>
