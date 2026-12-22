@@ -387,7 +387,7 @@ export function App() {
         <div className="wrap">
           <div>
             <div className="k">About this dashboard</div>
-            <h3>Counts, not conversations.</h3>
+            <h3>Metadata only, no message content.</h3>
             <p>
               {serverName} is a private Discord server. This public, read-only dashboard shows activity statistics only: message
               counts, voice time, active members, reactions and membership changes. The Patha bot never stores message text,
