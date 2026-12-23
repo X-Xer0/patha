@@ -1,5 +1,5 @@
 import { useMemo } from 'react';
-import type { DashboardResponse, MessageBucket } from '../../../server/src/types';
+import type { DashboardResponse, MediaKind, MessageBucket } from '../../../server/src/types';
 import { ChartBox } from '../components/ChartBox';
 import { Panel } from '../components/Panel';
 import { donutSvg } from '../lib/charts';
@@ -10,6 +10,9 @@ const BUCKET_COLOR: Record<MessageBucket, string> = {
   text: 'var(--peri)',
   reply: 'var(--lilac)',
   attachment: 'var(--mint)',
+  sticker: '#E38CFF',
+  embed: '#6FB7FF',
+  link: '#F0C36A',
   command: 'var(--peach)',
   system: 'var(--rose)',
 };
@@ -18,8 +21,22 @@ const BUCKET_HEX: Record<MessageBucket, string> = {
   text: '#8C93FF',
   reply: '#C9A7FF',
   attachment: '#5EE0B8',
+  sticker: '#E38CFF',
+  embed: '#6FB7FF',
+  link: '#F0C36A',
   command: '#FFB86B',
   system: '#FF7EA8',
+};
+
+const MEDIA_COLOR: Record<MediaKind, string> = {
+  image: '#8C93FF',
+  video: '#C9A7FF',
+  gif: '#5EE0B8',
+  audio: '#FFB86B',
+  file: '#6FB7FF',
+  sticker: '#F0C36A',
+  embed: '#9CD67A',
+  link: '#FF9AB8',
 };
 
 const AUTHOR_COLOR: Record<'members' | 'bots' | 'webhooks', string> = {
@@ -73,7 +90,7 @@ export function MessageMix({ data }: MessageMixProps) {
     : null;
   let sub: string;
   if (!hasHuman) {
-    sub = 'A breakdown of member messages by type: text, replies, attachments, commands and system messages.';
+    sub = 'A breakdown of member messages by type: text, replies, attachments, stickers, embeds, links, commands and system messages.';
   } else if (topBucket && topBucket.key === 'text') {
     sub = `${pct(topBucket.count, mt.totalHuman)} of member messages are plain text${
       mt.flags.replies > 0 ? `; ${fmt(mt.flags.replies)} ${mt.flags.replies === 1 ? 'is a reply' : 'are replies'}` : ''
@@ -124,6 +141,27 @@ export function MessageMix({ data }: MessageMixProps) {
       )}
 
       <div className="subblock">
+        <div className="mini-h">Media and links inside messages</div>
+        {hasHuman && mt.media ? (
+          <>
+            <div className="media-grid">
+              {mt.media.map((m) => (
+                <div className="media-item" key={m.key}>
+                  <i style={{ background: MEDIA_COLOR[m.key] }} />
+                  <span>{m.label}</span>
+                  <b>{fmt(m.count)}</b>
+                  <span className="ls">{m.share.toFixed(1)}%</span>
+                </div>
+              ))}
+            </div>
+            <p className="mini-note">One message can contain several kinds, such as a link with an embed or an image attachment.</p>
+          </>
+        ) : (
+          <p className="mini-empty">No member messages recorded in this period yet.</p>
+        )}
+      </div>
+
+      <div className="subblock">
         <div className="mini-h">Messages by author type</div>
         {hasAny ? (
           <>
@@ -158,10 +196,28 @@ export function MessageMix({ data }: MessageMixProps) {
             With attachments <b>{pct(mt.flags.attachments, mt.totalHuman)}</b>
           </span>
           <span>
-            Slash commands <b>{pct(mt.flags.commands, mt.totalHuman)}</b>
+            Images <b>{pct(mt.flags.images, mt.totalHuman)}</b>
+          </span>
+          <span>
+            Videos <b>{pct(mt.flags.videos, mt.totalHuman)}</b>
+          </span>
+          <span>
+            GIFs <b>{pct(mt.flags.gifs, mt.totalHuman)}</b>
+          </span>
+          <span>
+            Files <b>{pct(mt.flags.files, mt.totalHuman)}</b>
+          </span>
+          <span>
+            Links <b>{pct(mt.flags.links, mt.totalHuman)}</b>
           </span>
           <span>
             With embeds <b>{pct(mt.flags.embeds, mt.totalHuman)}</b>
+          </span>
+          <span>
+            Stickers <b>{pct(mt.flags.stickers, mt.totalHuman)}</b>
+          </span>
+          <span>
+            Slash commands <b>{pct(mt.flags.commands, mt.totalHuman)}</b>
           </span>
           <span>
             Edited <b>{fmt(mt.flags.edited)}</b>

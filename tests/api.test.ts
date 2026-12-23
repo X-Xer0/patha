@@ -26,6 +26,7 @@ const live: LiveInfo = {
     lastEventAt: null,
     inGuild: false,
     error: null,
+    messageContent: false,
     backfill: {
       running: false,
       done: false,
@@ -82,6 +83,7 @@ function makeConfig(webDistDir: string): AppConfig {
     heartbeatSec: 15,
     enablePresence: true,
     enableMembers: true,
+    enableMessageContent: true,
     webDistDir,
   };
 }

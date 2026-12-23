@@ -27,6 +27,7 @@ import type {
   HeatmapInfo,
   LeaderRow,
   LiveInfo,
+  MediaKind,
   MemberRef,
   MembershipInfo,
   MembersInfo,
@@ -562,8 +563,21 @@ function buildMessageTypes(db: DB, range: RangeInfo): MessageTypesInfo {
     { key: 'text', label: 'Text only' },
     { key: 'reply', label: 'Replies' },
     { key: 'attachment', label: 'Attachments' },
+    { key: 'sticker', label: 'Stickers' },
+    { key: 'embed', label: 'Embeds' },
+    { key: 'link', label: 'Links' },
     { key: 'command', label: 'Commands' },
     { key: 'system', label: 'System' },
+  ];
+  const mediaOrder: { key: MediaKind; label: string; field: string }[] = [
+    { key: 'image', label: 'Images', field: 'images' },
+    { key: 'video', label: 'Videos', field: 'videos' },
+    { key: 'gif', label: 'GIFs', field: 'gifs' },
+    { key: 'audio', label: 'Audio', field: 'audio' },
+    { key: 'file', label: 'Files', field: 'files' },
+    { key: 'sticker', label: 'Stickers', field: 'stickers' },
+    { key: 'embed', label: 'Embeds', field: 'embeds' },
+    { key: 'link', label: 'Links', field: 'links' },
   ];
   const bucketRows = all<{ bucket: string; c: number }>(
     db,
@@ -598,15 +612,56 @@ function buildMessageTypes(db: DB, range: RangeInfo): MessageTypesInfo {
     const count = authorMap.get(a.key) ?? 0;
     return { key: a.key, label: a.label, count, share: share(count, totalAll) };
   });
-  const f = get<{ replies: number; attachments: number; embeds: number; commands: number; edited: number }>(
+  const f = get<{
+    replies: number;
+    attachments: number;
+    embeds: number;
+    commands: number;
+    edited: number;
+    images: number;
+    videos: number;
+    gifs: number;
+    audio: number;
+    files: number;
+    links: number;
+    stickers: number;
+  }>(
     db,
-    `SELECT COALESCE(SUM(has_reply), 0) AS replies, COALESCE(SUM(has_attachment), 0) AS attachments,
-            COALESCE(SUM(has_embed), 0) AS embeds, COALESCE(SUM(CASE WHEN bucket = 'command' THEN 1 ELSE 0 END), 0) AS commands,
-            COALESCE(SUM(CASE WHEN edited_ts IS NOT NULL THEN 1 ELSE 0 END), 0) AS edited
+    `SELECT
+       COALESCE(SUM(CASE WHEN has_reply = 1 THEN 1 ELSE 0 END), 0) AS replies,
+       COALESCE(SUM(CASE WHEN has_attachment = 1 OR attachment_count > 0 THEN 1 ELSE 0 END), 0) AS attachments,
+       COALESCE(SUM(CASE WHEN has_embed = 1 OR embed_count > 0 THEN 1 ELSE 0 END), 0) AS embeds,
+       COALESCE(SUM(CASE WHEN image_count > 0 THEN 1 ELSE 0 END), 0) AS images,
+       COALESCE(SUM(CASE WHEN video_count > 0 THEN 1 ELSE 0 END), 0) AS videos,
+       COALESCE(SUM(CASE WHEN gif_count > 0 THEN 1 ELSE 0 END), 0) AS gifs,
+       COALESCE(SUM(CASE WHEN audio_count > 0 THEN 1 ELSE 0 END), 0) AS audio,
+       COALESCE(SUM(CASE WHEN file_count > 0 THEN 1 ELSE 0 END), 0) AS files,
+       COALESCE(SUM(CASE WHEN link_count > 0 OR has_link = 1 THEN 1 ELSE 0 END), 0) AS links,
+       COALESCE(SUM(CASE WHEN sticker_count > 0 THEN 1 ELSE 0 END), 0) AS stickers,
+       COALESCE(SUM(CASE WHEN bucket = 'command' THEN 1 ELSE 0 END), 0) AS commands,
+       COALESCE(SUM(CASE WHEN edited_ts IS NOT NULL THEN 1 ELSE 0 END), 0) AS edited
      FROM messages WHERE local_day BETWEEN ? AND ? AND author_is_bot = 0 AND is_webhook = 0 AND deleted_at IS NULL`,
     range.from,
     range.to,
   );
+  const flagMap: Record<string, number> = {
+    replies: Number(f?.replies ?? 0),
+    attachments: Number(f?.attachments ?? 0),
+    embeds: Number(f?.embeds ?? 0),
+    commands: Number(f?.commands ?? 0),
+    edited: Number(f?.edited ?? 0),
+    images: Number(f?.images ?? 0),
+    videos: Number(f?.videos ?? 0),
+    gifs: Number(f?.gifs ?? 0),
+    audio: Number(f?.audio ?? 0),
+    files: Number(f?.files ?? 0),
+    links: Number(f?.links ?? 0),
+    stickers: Number(f?.stickers ?? 0),
+  };
+  const media = mediaOrder.map((m) => {
+    const count = flagMap[m.field] ?? 0;
+    return { key: m.key, label: m.label, count, share: share(count, totalHuman) };
+  });
   const deleted = Number(
     get<{ c: number }>(
       db,
@@ -620,14 +675,22 @@ function buildMessageTypes(db: DB, range: RangeInfo): MessageTypesInfo {
     totalHuman,
     totalAll,
     buckets,
+    media,
     authors,
     flags: {
-      replies: Number(f?.replies ?? 0),
-      attachments: Number(f?.attachments ?? 0),
-      embeds: Number(f?.embeds ?? 0),
-      commands: Number(f?.commands ?? 0),
-      edited: Number(f?.edited ?? 0),
+      replies: flagMap.replies,
+      attachments: flagMap.attachments,
+      embeds: flagMap.embeds,
+      commands: flagMap.commands,
+      edited: flagMap.edited,
       deleted,
+      images: flagMap.images,
+      videos: flagMap.videos,
+      gifs: flagMap.gifs,
+      audio: flagMap.audio,
+      files: flagMap.files,
+      links: flagMap.links,
+      stickers: flagMap.stickers,
     },
   };
 }

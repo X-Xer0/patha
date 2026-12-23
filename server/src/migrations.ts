@@ -170,6 +170,22 @@ const MIGRATIONS: string[] = [
   );
   CREATE INDEX IF NOT EXISTS idx_hourly_dow ON hourly_stats(dow, hour);
   `,
+  // v2 — message media/content-kind detection (counts and flags only; never text, URLs or files)
+  `
+  ALTER TABLE messages ADD COLUMN attachment_count INTEGER NOT NULL DEFAULT 0;
+  ALTER TABLE messages ADD COLUMN image_count INTEGER NOT NULL DEFAULT 0;
+  ALTER TABLE messages ADD COLUMN video_count INTEGER NOT NULL DEFAULT 0;
+  ALTER TABLE messages ADD COLUMN gif_count INTEGER NOT NULL DEFAULT 0;
+  ALTER TABLE messages ADD COLUMN audio_count INTEGER NOT NULL DEFAULT 0;
+  ALTER TABLE messages ADD COLUMN file_count INTEGER NOT NULL DEFAULT 0;
+  ALTER TABLE messages ADD COLUMN sticker_count INTEGER NOT NULL DEFAULT 0;
+  ALTER TABLE messages ADD COLUMN embed_count INTEGER NOT NULL DEFAULT 0;
+  ALTER TABLE messages ADD COLUMN has_link INTEGER NOT NULL DEFAULT 0;
+  ALTER TABLE messages ADD COLUMN link_count INTEGER NOT NULL DEFAULT 0;
+
+  UPDATE messages SET attachment_count = 1, file_count = 1 WHERE has_attachment = 1;
+  UPDATE messages SET embed_count = 1 WHERE has_embed = 1;
+  `,
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.length;

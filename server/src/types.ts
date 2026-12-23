@@ -87,6 +87,8 @@ export interface BotInfo {
   lastEventAt: number | null;
   inGuild: boolean;
   error: string | null;
+  /** True when the bot requested Discord's Message Content intent, so rich media/link detection is active. */
+  messageContent: boolean;
   backfill: BackfillInfo;
 }
 
@@ -157,12 +159,15 @@ export interface VoiceInfo {
   topChannels: { id: string; name: string; seconds: number }[];
 }
 
-export type MessageBucket = 'text' | 'reply' | 'attachment' | 'command' | 'system';
+export type MessageBucket = 'text' | 'reply' | 'attachment' | 'sticker' | 'embed' | 'link' | 'command' | 'system';
+
+export type MediaKind = 'image' | 'video' | 'gif' | 'audio' | 'file' | 'sticker' | 'embed' | 'link';
 
 export interface MessageTypesInfo {
   totalHuman: number;
   totalAll: number;
   buckets: { key: MessageBucket; label: string; count: number; share: number }[];
+  media: { key: MediaKind; label: string; count: number; share: number }[];
   authors: { key: 'members' | 'bots' | 'webhooks'; label: string; count: number; share: number }[];
   flags: {
     replies: number;
@@ -171,6 +176,13 @@ export interface MessageTypesInfo {
     commands: number;
     edited: number;
     deleted: number;
+    images: number;
+    videos: number;
+    gifs: number;
+    audio: number;
+    files: number;
+    links: number;
+    stickers: number;
   };
 }
 

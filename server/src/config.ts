@@ -20,6 +20,8 @@ export interface AppConfig {
   heartbeatSec: number;
   enablePresence: boolean;
   enableMembers: boolean;
+  /** Request Discord's privileged Message Content intent so attachments/embeds/links can be classified. */
+  enableMessageContent: boolean;
   webDistDir: string;
 }
 
@@ -84,6 +86,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     heartbeatSec: Math.max(5, int(env.HEARTBEAT_SEC, 15)),
     enablePresence: bool(env.ENABLE_PRESENCE, true),
     enableMembers: bool(env.ENABLE_MEMBERS, true),
+    enableMessageContent: bool(env.ENABLE_MESSAGE_CONTENT, true),
     webDistDir: env.WEB_DIST_DIR || path.resolve(process.cwd(), 'dist', 'web'),
   };
 }

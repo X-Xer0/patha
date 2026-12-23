@@ -15,24 +15,26 @@ The dashboard covers nine sections, with rolling **7, 30, 90 day** and **all-tim
 4. **Members** — most active members by messages, voice time, reactions received, or active days.
 5. **Channels** — message and voice activity by text, voice, and other channels.
 6. **Voice** — hours in voice per day/week, peak concurrency, average session length, top members and channels.
-7. **Message mix** — text, replies, attachments, commands and system messages; messages by author type (members, bots, webhooks).
+7. **Message mix** — text, replies, attachments, stickers, embeds, links, commands and system messages; a media breakdown for images, videos, GIFs, audio, files, stickers, embeds and links; messages by author type (members, bots, webhooks).
 8. **Reactions** — most-used emoji, top givers and receivers.
 9. **Membership** — current member count, joins, leaves, net change, recent joins and server history.
 
 ## Privacy and data policy
 
-- **Metadata only.** Patha never stores message text, attachments, embeds, stickers, or user status strings. It stores Discord IDs, channel names, timestamps, message type flags (reply/attachment/embed/command), emoji identifiers, voice session timings, presence counts, and join/leave events.
+- **Metadata only.** Patha never stores message text, URLs, attachments, embeds, stickers, or user status strings. With Discord's Message Content intent enabled it inspects `content`, attachments, embeds and stickers transiently in memory to derive counts and flags (attachment/embed/link presence and image/video/GIF/audio/file/sticker/embed/link counts), then discards them. Stored fields are Discord IDs, channel names, timestamps, message type and media counts/flags, emoji identifiers, voice session timings, presence counts, and join/leave events.
 - **Public by design.** The dashboard is public and read-only. Member display names and avatars are shown publicly, including for former members who sent messages. Do not deploy it for a community whose members have not agreed to this.
 - **Presence** is only sampled as aggregate online/idle/DND/offline counts (for trends) and shown per member **live only**; per-member presence history is never stored.
 - **No login, no cookies, no tracking.** There are no write endpoints. The API and assets are read-only; non-GET/HEAD methods are rejected with `405`.
 - **Deleted messages** are soft-deleted (`deleted_at`) and excluded from all counts except the "Deleted" note in Message mix.
-- The bot keeps only the gateway intents it needs: Guilds, Guild Messages, Message Reactions, Voice States, plus **Server Members** and **Presence**. **Message Content is off** and never requested.
+- The bot requests only the gateway intents it needs: Guilds, Guild Messages, Message Reactions, Voice States, plus **Server Members**, **Presence**, and **Message Content**. Message Content is privileged and must be enabled in the Discord Developer Portal; it is requested by default and can be turned off with `ENABLE_MESSAGE_CONTENT=false` (which keeps the bot running but disables rich media/link classification). If the portal toggle is missing, the bot logs an error and reconnects without Message Content instead of staying offline, and the dashboard shows a notice that rich metadata is inactive.
 
 ### Counting rules
 
 - **Messages** count human member messages only (bots, webhooks, and deleted messages are excluded). Bots and webhooks appear only in the author-type breakdown and are excluded from leaderboards.
 - **Active member** = sent at least one counted message or spent voice time in the period.
-- **Message buckets** are mutually exclusive: `command` (slash/context-menu) → `reply` (native reply or referenced) → `system` (other non-default types) → `attachment` → `text`.
+- **Message buckets** are mutually exclusive: `command` (slash/context-menu) → `reply` (native reply or referenced) → `system` (other non-default types) → `attachment` → `sticker` → `embed` → `link` → `text`. A message with a reply and an image is counted as a reply in the bucket donut, while the media breakdown still counts its image.
+- **Media counts** count messages containing each kind and may overlap: an image attachment with a link preview counts in both images and embeds/links. `attachments` = uploaded files of any kind; `files` = non-media uploads; `images`/`videos`/`gifs`/`audio` include attachments, media embeds and direct media links. Messages with only text (and replies/commands/system notices) are not counted in media.
+- **History rescan**: after upgrading to a version with Message Content detection, the first backfill pass re-fetches completed channel history once to add media counts to existing rows, then marks it done. Existing metadata is preserved if Message Content is unavailable.
 - **Reactions** use +1/−1 events from live tracking; history before the bot joined is backfilled as snapshot rows dated to the message's creation time and replaced on resync.
 - **Voice time** is measured from voice state sessions and clamped to day boundaries; sessions left open by a crash are closed at the last heartbeat.
 - **Previous period** comparisons use the immediately preceding window of equal length.
@@ -82,7 +84,7 @@ npm run dev:web
 Useful commands:
 
 ```bash
-npm test            # 43 unit + API tests (Vitest)
+npm test            # 58 unit + API tests (Vitest)
 npm run typecheck   # TypeScript checks for server and web
 npm run build       # Builds dist/web and dist/server
 npm start           # Runs the production build on PORT (default 3000)
@@ -114,6 +116,7 @@ Copy `.env.example` to `.env` (it is git-ignored) and set values as needed. The 
 | `BACKFILL_MAX_PAGES` | `0` | Per-channel page cap; `0` = full history. |
 | `ENABLE_MEMBERS` | `true` | Request Server Members intent (roster, joins/leaves). |
 | `ENABLE_PRESENCE` | `true` | Request Presence intent (live online counts). |
+| `ENABLE_MESSAGE_CONTENT` | `true` | Request Message Content intent for attachment/embed/link/sticker metadata detection. Requires the portal toggle. |
 | `PRESENCE_SAMPLE_SEC` | `300` | Aggregate presence sample interval (min 30). |
 | `HEARTBEAT_SEC` | `15` | Bot heartbeat interval (min 5). |
 | `WEB_DIST_DIR` | `./dist/web` | Built frontend directory. |
@@ -154,7 +157,9 @@ docker run -d --name patha \
 ## Discord bot setup
 
 - Application: **Patha** (`1584475019248009238`).
-- Bot settings: **Public Bot** on (optional), **Requires OAuth2 Code Grant** off, privileged intents **Server Members** and **Presence** enabled, **Message Content** disabled.
+- Bot settings: **Public Bot** on (optional), **Requires OAuth2 Code Grant** off, privileged intents **Server Members**, **Presence** and **Message Content** enabled.
+- Message Content is required for attachments, embeds, links and stickers to appear in Discord events and history fetches. After enabling it, restart the bot; the first backfill pass re-scans existing channel history once so older messages receive media flags and counts.
+- If the Message Content toggle is off, the bot falls back to connecting without that intent and reports the reduced mode in the dashboard; `ENABLE_MESSAGE_CONTENT=false` does the same intentionally.
 - Permissions needed: **View Channels**, **Read Message History**, **Connect** (Administrator is not required).
 - The bot only needs to be invited to the Patha Zone server (`804937561101172766`). Private channels it cannot view will be reported as blocked in the backfill status.
 

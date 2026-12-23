@@ -299,6 +299,18 @@ export function App() {
       ),
     });
   }
+  if (currentLive.bot.ready && currentLive.bot.messageContent === false) {
+    notices.push({
+      kind: 'info',
+      label: 'Media',
+      text: (
+        <>
+          <b>Rich message metadata is not active.</b> Enable the Message Content intent in the Discord Developer Portal (and keep{' '}
+          <code>ENABLE_MESSAGE_CONTENT</code> on) so attachments, embeds, links and stickers are classified.
+        </>
+      ),
+    });
+  }
 
   return (
     <>
@@ -391,7 +403,8 @@ export function App() {
             <p>
               {serverName} is a private Discord server. This public, read-only dashboard shows activity statistics only: message
               counts, voice time, active members, reactions and membership changes. The Patha bot never stores message text,
-              attachments, embeds or status messages, and presence is shown live only and never archived per person.
+              URLs, attachments, embeds, stickers or status messages; only derived counts and flags are kept, and presence is shown
+              live only and never archived per person.
             </p>
           </div>
           <div>

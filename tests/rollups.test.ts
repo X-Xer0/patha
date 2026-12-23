@@ -35,6 +35,7 @@ const live: LiveInfo = {
     lastEventAt: null,
     inGuild: false,
     error: null,
+    messageContent: false,
     backfill: {
       running: false,
       done: false,
@@ -72,14 +73,25 @@ function insertMessage(opts: {
   webhook?: boolean;
   hasReply?: boolean;
   hasAttachment?: boolean;
+  hasEmbed?: boolean;
+  hasLink?: boolean;
+  attachmentCount?: number;
+  imageCount?: number;
+  videoCount?: number;
+  gifCount?: number;
+  audioCount?: number;
+  fileCount?: number;
+  stickerCount?: number;
+  embedCount?: number;
+  linkCount?: number;
   deletedAt?: number;
 }): string {
   const id = `m${++seq}`;
   const ts = opts.at;
   run(
     db,
-    `INSERT INTO messages (id, channel_id, author_id, author_is_bot, is_webhook, type, bucket, created_at, local_day, hour, dow, has_reply, reply_to_id, has_attachment, has_embed, edited_ts, deleted_at, source)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, 0, NULL, ?, 'test')`,
+    `INSERT INTO messages (id, channel_id, author_id, author_is_bot, is_webhook, type, bucket, created_at, local_day, hour, dow, has_reply, reply_to_id, has_attachment, has_embed, has_link, attachment_count, image_count, video_count, gif_count, audio_count, file_count, sticker_count, embed_count, link_count, edited_ts, deleted_at, source)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, 'test')`,
     id,
     opts.channelId,
     opts.authorId,
@@ -93,6 +105,17 @@ function insertMessage(opts: {
     time.localDow(ts),
     opts.hasReply ? 1 : 0,
     opts.hasAttachment ? 1 : 0,
+    opts.hasEmbed ? 1 : 0,
+    opts.hasLink ? 1 : 0,
+    opts.attachmentCount ?? 0,
+    opts.imageCount ?? 0,
+    opts.videoCount ?? 0,
+    opts.gifCount ?? 0,
+    opts.audioCount ?? 0,
+    opts.fileCount ?? 0,
+    opts.stickerCount ?? 0,
+    opts.embedCount ?? 0,
+    opts.linkCount ?? 0,
     opts.deletedAt ?? null,
   );
   return id;
@@ -153,14 +176,14 @@ beforeAll(() => {
   upsertMember(db, { id: BOT, username: 'patha', globalName: 'Patha', displayName: 'Patha', avatar: null, isBot: true, joinedAt: Date.UTC(2021, 2, 1) }, NOW);
 
   const alice1 = insertMessage({ authorId: ALICE, channelId: 'c1', at: Date.UTC(2026, 11, 21, 4, 0) });
-  insertMessage({ authorId: ALICE, channelId: 'c1', at: Date.UTC(2026, 11, 21, 5, 0), type: 19, bucket: 'reply', hasReply: true });
-  insertMessage({ authorId: BOB, channelId: 'c1', at: Date.UTC(2026, 11, 21, 6, 0), bucket: 'attachment', hasAttachment: true });
+  insertMessage({ authorId: ALICE, channelId: 'c1', at: Date.UTC(2026, 11, 21, 5, 0), type: 19, bucket: 'reply', hasReply: true, hasEmbed: true, embedCount: 1, gifCount: 1 });
+  insertMessage({ authorId: BOB, channelId: 'c1', at: Date.UTC(2026, 11, 21, 6, 0), bucket: 'attachment', hasAttachment: true, attachmentCount: 3, imageCount: 1, videoCount: 1, fileCount: 1 });
   insertMessage({ authorId: BOB, channelId: 'c2', at: Date.UTC(2026, 11, 21, 7, 0), type: 20, bucket: 'command' });
   insertMessage({ authorId: BOB, channelId: 'c1', at: Date.UTC(2026, 11, 21, 8, 0), type: 7, bucket: 'system' });
   insertMessage({ authorId: BOT, channelId: 'c1', at: Date.UTC(2026, 11, 21, 8, 30), bot: true });
   insertMessage({ authorId: 'webhook-1', channelId: 'c1', at: Date.UTC(2026, 11, 21, 8, 45), webhook: true });
   insertMessage({ authorId: ALICE, channelId: 'c1', at: Date.UTC(2026, 11, 21, 9, 0), deletedAt: Date.UTC(2026, 11, 21, 9, 30) });
-  insertMessage({ authorId: ALICE, channelId: 'c1', at: Date.UTC(2026, 11, 20, 18, 29) }); // 23:59 IST Sunday
+  insertMessage({ authorId: ALICE, channelId: 'c1', at: Date.UTC(2026, 11, 20, 18, 29), bucket: 'link', hasLink: true, linkCount: 1, audioCount: 1, stickerCount: 1 }); // 23:59 IST Sunday
 
   // Carol's session stays inside Sunday; Dave's crosses IST midnight.
   insertVoice(CAROL, 'v1', Date.UTC(2026, 11, 20, 16, 0), Date.UTC(2026, 11, 20, 17, 0));
@@ -300,11 +323,36 @@ describe('buildDashboard', () => {
     const d = buildDashboard(db, time, '7d', live, NOW);
     const byKey = Object.fromEntries(d.messageTypes.buckets.map((b) => [b.key, b.count]));
     expect(d.messageTypes.totalHuman).toBe(6);
-    expect(byKey).toMatchObject({ text: 2, reply: 1, attachment: 1, command: 1, system: 1 });
+    expect(byKey).toMatchObject({ text: 1, reply: 1, attachment: 1, link: 1, command: 1, system: 1 });
     expect(d.messageTypes.totalAll).toBe(8);
     const authors = Object.fromEntries(d.messageTypes.authors.map((a) => [a.key, a.count]));
     expect(authors).toMatchObject({ members: 6, bots: 1, webhooks: 1 });
-    expect(d.messageTypes.flags).toMatchObject({ replies: 1, attachments: 1, commands: 1, embeds: 0, edited: 0, deleted: 1 });
+    expect(d.messageTypes.flags).toMatchObject({
+      replies: 1,
+      attachments: 1,
+      commands: 1,
+      embeds: 1,
+      edited: 0,
+      deleted: 1,
+      images: 1,
+      videos: 1,
+      gifs: 1,
+      audio: 1,
+      files: 1,
+      links: 1,
+      stickers: 1,
+    });
+    const media = Object.fromEntries(d.messageTypes.media.map((m) => [m.key, m.count]));
+    expect(media).toMatchObject({
+      image: 1,
+      video: 1,
+      gif: 1,
+      audio: 1,
+      file: 1,
+      sticker: 1,
+      embed: 1,
+      link: 1,
+    });
   });
 
   it('sums reactions with deltas and excludes bot reactors', () => {

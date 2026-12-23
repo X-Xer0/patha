@@ -18,7 +18,7 @@ import {
   type User,
   type VoiceState,
 } from 'discord.js';
-import { messageBucket, emojiKey } from './classify.js';
+import { classifyMessageMedia, messageBucket, emojiKey, type EmbedLike } from './classify.js';
 import type { AppConfig } from './config.js';
 import {
   all,
@@ -69,7 +69,56 @@ interface MessageMeta {
   replyToId: string | null;
   hasAttachment: boolean;
   hasEmbed: boolean;
+  hasLink: boolean;
+  attachmentCount: number;
+  imageCount: number;
+  videoCount: number;
+  gifCount: number;
+  audioCount: number;
+  fileCount: number;
+  stickerCount: number;
+  embedCount: number;
+  linkCount: number;
+  /** False when Discord withheld message content (no Message Content intent), so media must not clobber stored rows. */
+  mediaAvailable: boolean;
   createdTimestamp: number;
+}
+
+interface ExistingMessageMeta {
+  type: number;
+  bucket: string;
+  has_reply: number;
+  reply_to_id: string | null;
+  has_attachment: number;
+  has_embed: number;
+  has_link: number;
+  attachment_count: number;
+  image_count: number;
+  video_count: number;
+  gif_count: number;
+  audio_count: number;
+  file_count: number;
+  sticker_count: number;
+  embed_count: number;
+  link_count: number;
+}
+
+const MEDIA_RESCAN_META = 'media_rescan_v1';
+
+/** Gateway intents requested for the bot, based on configuration. */
+export function buildGatewayIntents(
+  config: Pick<AppConfig, 'enableMembers' | 'enablePresence' | 'enableMessageContent'>,
+): GatewayIntentBits[] {
+  const intents: GatewayIntentBits[] = [
+    GatewayIntentBits.Guilds,
+    GatewayIntentBits.GuildVoiceStates,
+    GatewayIntentBits.GuildMessages,
+    GatewayIntentBits.GuildMessageReactions,
+  ];
+  if (config.enableMembers) intents.push(GatewayIntentBits.GuildMembers);
+  if (config.enablePresence) intents.push(GatewayIntentBits.GuildPresences);
+  if (config.enableMessageContent) intents.push(GatewayIntentBits.MessageContent);
+  return intents;
 }
 
 interface ProgressRow {
@@ -125,6 +174,9 @@ export class PathaBot {
   private syncRunning = false;
   private backfillRunning = false;
   private catchUpRunning = false;
+  private mediaRescanPrepared = false;
+  private messageContentActive = false;
+  private contentFallbackTried = false;
 
   private botIds = new Set<string>();
   private knownMembers = new Set<string>();
@@ -163,24 +215,25 @@ export class PathaBot {
     }
     this.st.configured = true;
     this.st.status = 'connecting';
+    this.contentFallbackTried = false;
+    this.connectClient(this.config.enableMessageContent);
+  }
 
-    const intents: GatewayIntentBits[] = [
-      GatewayIntentBits.Guilds,
-      GatewayIntentBits.GuildVoiceStates,
-      GatewayIntentBits.GuildMessages,
-      GatewayIntentBits.GuildMessageReactions,
-    ];
-    if (this.config.enableMembers) intents.push(GatewayIntentBits.GuildMembers);
-    if (this.config.enablePresence) intents.push(GatewayIntentBits.GuildPresences);
-
+  private connectClient(withMessageContent: boolean): void {
+    if (this.stopping) return;
+    this.messageContentActive = withMessageContent;
     const client = new Client({
-      intents,
+      intents: buildGatewayIntents({
+        enableMembers: this.config.enableMembers,
+        enablePresence: this.config.enablePresence,
+        enableMessageContent: withMessageContent,
+      }),
       partials: [Partials.Message, Partials.Channel, Partials.Reaction],
     });
     this.client = client;
     this.registerHandlers(client);
     client.login(this.config.token).catch((err: unknown) => {
-      if (this.fatal) return;
+      if (this.fatal || this.stopping || this.client !== client) return;
       const msg = err instanceof Error ? err.message : String(err);
       this.st.connected = false;
       this.st.ready = false;
@@ -292,7 +345,8 @@ export class PathaBot {
     return this.bf.running;
   }
 
-  getBotInfo(): BotInfo {    const ping = this.client?.isReady() ? Math.round(this.client.ws.ping) : null;
+  getBotInfo(): BotInfo {
+    const ping = this.client?.isReady() ? Math.round(this.client.ws.ping) : null;
     return {
       configured: this.st.configured,
       connected: this.st.connected,
@@ -303,6 +357,7 @@ export class PathaBot {
       lastEventAt: this.st.lastEventAt,
       inGuild: this.st.inGuild,
       error: this.st.error,
+      messageContent: this.messageContentActive,
       backfill: { ...this.bf },
     };
   }
@@ -453,16 +508,40 @@ export class PathaBot {
     });
 
     client.on(Events.ShardDisconnect, (event, _shardId) => {
-      if (this.fatal) return;
+      if (this.client !== client || this.fatal) return;
       this.st.connected = false;
       this.st.ready = false;
       const code = event?.code ?? 0;
+      if (code === 4014 && this.messageContentActive && !this.contentFallbackTried) {
+        this.contentFallbackTried = true;
+        this.st.status = 'connecting';
+        log.warn(
+          'Message Content intent is not enabled in the Discord Developer Portal; reconnecting without rich message metadata detection',
+          { code },
+        );
+        // The rescan only makes sense while Message Content metadata is flowing; let a
+        // future run with the intent enabled restart it if this fallback cut it short.
+        this.clearMediaRescanPrepared();
+        this.connectClient(false);
+        void client.destroy().catch(() => {});
+        return;
+      }
       if (code === 4004 || code === 4013 || code === 4014) {
         this.fatal = true;
         this.st.status = 'error';
-        if (code === 4004) this.st.error = 'Discord rejected the bot token (close code 4004). Reset the token and update DISCORD_BOT_TOKEN.';
-        else if (code === 4014) this.st.error = 'A privileged gateway intent is not enabled in the Discord Developer Portal (close code 4014). Enable Server Members and Presence intents.';
-        else this.st.error = `Discord closed the gateway with code ${code}.`;
+        if (code === 4004) {
+          this.st.error = 'Discord rejected the bot token (close code 4004). Reset the token and update DISCORD_BOT_TOKEN.';
+        } else if (code === 4014) {
+          const missing = [
+            this.config.enableMembers ? 'Server Members' : null,
+            this.config.enablePresence ? 'Presence' : null,
+          ].filter((x): x is string => Boolean(x));
+          this.st.error = `A privileged gateway intent is not enabled in the Discord Developer Portal (close code 4014).${
+            missing.length > 0 ? ` Enable the ${missing.join(' and ')} ${missing.length > 1 ? 'intents' : 'intent'}.` : ''
+          }`;
+        } else {
+          this.st.error = `Discord closed the gateway with code ${code}.`;
+        }
         log.error('Fatal gateway close; not reconnecting', { code });
         void client.destroy();
         return;
@@ -650,6 +729,7 @@ export class PathaBot {
       this.touch();
 
       if (this.config.backfillEnabled) {
+        this.prepareMediaRescan();
         void this.runBackfill(guild);
       } else {
         this.bf = { ...this.bf, running: false, done: true };
@@ -781,6 +861,40 @@ export class PathaBot {
     });
   }
 
+  /**
+   * Once, after message-media detection ships, re-fetch channel history so older rows gain
+   * attachment/embed/link counts (the old backfill ran without the Message Content intent).
+   */
+  private prepareMediaRescan(): void {
+    if (this.mediaRescanPrepared || !this.messageContentActive) return;
+    this.mediaRescanPrepared = true;
+    if (getMeta(this.db, MEDIA_RESCAN_META) === '1') return;
+    if (getMeta(this.db, 'media_rescan_prepared_v1') === '1') return;
+    try {
+      const changes = tx(this.db, () => {
+        setMeta(this.db, 'media_rescan_prepared_v1', '1');
+        return run(
+          this.db,
+          'UPDATE backfill_progress SET before_id = NULL, pages = 0, done = 0, blocked = 0, messages = 0, updated_at = ?',
+          Date.now(),
+        ).changes;
+      });
+      if (changes > 0) log.info('Queued one-time message metadata rescan for existing history', { channels: changes });
+    } catch (err) {
+      log.warn('Failed to queue message metadata rescan', { error: err });
+    }
+  }
+
+  private clearMediaRescanPrepared(): void {
+    try {
+      if (getMeta(this.db, MEDIA_RESCAN_META) !== '1') {
+        run(this.db, 'DELETE FROM meta WHERE key = ?', 'media_rescan_prepared_v1');
+      }
+    } catch {
+      /* ignore */
+    }
+  }
+
   // -------------------------------------------------------------------------
   // Messages
   // -------------------------------------------------------------------------
@@ -789,6 +903,32 @@ export class PathaBot {
     try {
       const author = message.author;
       if (!author) return null;
+      const attachmentList = message.attachments
+        ? [...message.attachments.values()].map((a) => ({
+            contentType: a.contentType ?? null,
+            name: a.name ?? (a as unknown as { filename?: string | null }).filename ?? null,
+          }))
+        : [];
+      const embedList: EmbedLike[] = Array.isArray(message.embeds)
+        ? message.embeds.map((embed) => {
+            const raw = ((embed as unknown as { data?: EmbedLike }).data ?? embed) as EmbedLike;
+            return {
+              type: raw.type ?? null,
+              url: raw.url ?? null,
+              video: raw.video ?? null,
+              image: raw.image ?? null,
+              thumbnail: raw.thumbnail ?? null,
+              audio: raw.audio ?? null,
+            };
+          })
+        : [];
+      const stickerCount = message.stickers && typeof message.stickers.size === 'number' ? message.stickers.size : 0;
+      const media = classifyMessageMedia({
+        content: typeof message.content === 'string' ? message.content : '',
+        attachments: attachmentList,
+        embeds: embedList,
+        stickerCount,
+      });
       const hasReply = message.type === 19 || Boolean(message.reference);
       return {
         id: message.id,
@@ -799,8 +939,19 @@ export class PathaBot {
         type: Number(message.type ?? 0),
         hasReply,
         replyToId: message.reference?.messageId ?? null,
-        hasAttachment: (message.attachments?.size ?? 0) > 0,
-        hasEmbed: (message.embeds?.length ?? 0) > 0,
+        hasAttachment: media.attachmentCount > 0,
+        hasEmbed: media.embedCount > 0,
+        hasLink: media.linkCount > 0,
+        attachmentCount: media.attachmentCount,
+        imageCount: media.imageCount,
+        videoCount: media.videoCount,
+        gifCount: media.gifCount,
+        audioCount: media.audioCount,
+        fileCount: media.fileCount,
+        stickerCount: media.stickerCount,
+        embedCount: media.embedCount,
+        linkCount: media.linkCount,
+        mediaAvailable: this.messageContentActive,
         createdTimestamp: message.createdTimestamp ?? Date.now(),
       };
     } catch {
@@ -848,36 +999,126 @@ export class PathaBot {
     }
   }
 
-  /** Insert message metadata (no content). Returns true if the row was newly inserted. */
-  private insertMessage(meta: MessageMeta, source: 'gateway' | 'backfill' | 'catchup', now: number): { inserted: boolean; day: string } {
+  /** Insert or refresh message metadata (counts/flags only, never content). */
+  private upsertMessage(
+    meta: MessageMeta,
+    source: 'gateway' | 'backfill' | 'catchup',
+    now: number,
+  ): { inserted: boolean; updated: boolean; day: string } {
     const day = this.time.localDay(meta.createdTimestamp);
     const hour = this.time.localHour(meta.createdTimestamp);
     const dow = this.time.localDow(meta.createdTimestamp);
-    const bucket = messageBucket(meta.type, meta.hasReply, meta.hasAttachment);
-    const res = run(
+    const existing = get<ExistingMessageMeta>(
       this.db,
-      `INSERT OR IGNORE INTO messages
-        (id, channel_id, author_id, author_is_bot, is_webhook, type, bucket, created_at, local_day, hour, dow,
-         has_reply, reply_to_id, has_attachment, has_embed, source)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      `SELECT type, bucket, has_reply, reply_to_id, has_attachment, has_embed, has_link,
+              attachment_count, image_count, video_count, gif_count, audio_count, file_count,
+              sticker_count, embed_count, link_count
+       FROM messages WHERE id = ?`,
       meta.id,
-      meta.channelId ?? '',
-      meta.authorId,
-      meta.authorIsBot ? 1 : 0,
-      meta.isWebhook ? 1 : 0,
+    );
+
+    // Without the Message Content intent Discord sends empty content/attachments/embeds.
+    // Keep already-stored media metadata instead of overwriting it with zeros.
+    const keepExistingMedia = Boolean(existing) && !meta.mediaAvailable;
+    const attachmentCount = keepExistingMedia ? Number(existing!.attachment_count) : meta.attachmentCount;
+    const imageCount = keepExistingMedia ? Number(existing!.image_count) : meta.imageCount;
+    const videoCount = keepExistingMedia ? Number(existing!.video_count) : meta.videoCount;
+    const gifCount = keepExistingMedia ? Number(existing!.gif_count) : meta.gifCount;
+    const audioCount = keepExistingMedia ? Number(existing!.audio_count) : meta.audioCount;
+    const fileCount = keepExistingMedia ? Number(existing!.file_count) : meta.fileCount;
+    const stickerCount = keepExistingMedia ? Number(existing!.sticker_count) : meta.stickerCount;
+    const embedCount = keepExistingMedia ? Number(existing!.embed_count) : meta.embedCount;
+    const linkCount = keepExistingMedia ? Number(existing!.link_count) : meta.linkCount;
+    const hasAttachment = attachmentCount > 0 || (keepExistingMedia && Number(existing!.has_attachment) === 1);
+    const hasEmbed = embedCount > 0 || (keepExistingMedia && Number(existing!.has_embed) === 1);
+    const hasLink = linkCount > 0 || (keepExistingMedia && Number(existing!.has_link) === 1);
+    const bucket = messageBucket(meta.type, meta.hasReply, hasAttachment, hasEmbed, hasLink, stickerCount > 0);
+
+    if (!existing) {
+      run(
+        this.db,
+        `INSERT INTO messages
+          (id, channel_id, author_id, author_is_bot, is_webhook, type, bucket, created_at, local_day, hour, dow,
+           has_reply, reply_to_id, has_attachment, has_embed, has_link,
+           attachment_count, image_count, video_count, gif_count, audio_count, file_count, sticker_count, embed_count, link_count, source)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        meta.id,
+        meta.channelId ?? '',
+        meta.authorId,
+        meta.authorIsBot ? 1 : 0,
+        meta.isWebhook ? 1 : 0,
+        meta.type,
+        bucket,
+        meta.createdTimestamp,
+        day,
+        hour,
+        dow,
+        meta.hasReply ? 1 : 0,
+        meta.replyToId,
+        hasAttachment ? 1 : 0,
+        hasEmbed ? 1 : 0,
+        hasLink ? 1 : 0,
+        attachmentCount,
+        imageCount,
+        videoCount,
+        gifCount,
+        audioCount,
+        fileCount,
+        stickerCount,
+        embedCount,
+        linkCount,
+        source,
+      );
+      return { inserted: true, updated: false, day };
+    }
+
+    const mediaChanged =
+      Number(existing.attachment_count) !== attachmentCount ||
+      Number(existing.image_count) !== imageCount ||
+      Number(existing.video_count) !== videoCount ||
+      Number(existing.gif_count) !== gifCount ||
+      Number(existing.audio_count) !== audioCount ||
+      Number(existing.file_count) !== fileCount ||
+      Number(existing.sticker_count) !== stickerCount ||
+      Number(existing.embed_count) !== embedCount ||
+      Number(existing.link_count) !== linkCount;
+    const changed =
+      mediaChanged ||
+      Number(existing.type) !== meta.type ||
+      existing.bucket !== bucket ||
+      Number(existing.has_reply) !== (meta.hasReply ? 1 : 0) ||
+      (existing.reply_to_id ?? null) !== (meta.replyToId ?? null) ||
+      Number(existing.has_attachment) !== (hasAttachment ? 1 : 0) ||
+      Number(existing.has_embed) !== (hasEmbed ? 1 : 0) ||
+      Number(existing.has_link) !== (hasLink ? 1 : 0);
+    if (!changed) return { inserted: false, updated: false, day };
+
+    run(
+      this.db,
+      `UPDATE messages SET
+         type = ?, bucket = ?, has_reply = ?, reply_to_id = ?, has_attachment = ?, has_embed = ?, has_link = ?,
+         attachment_count = ?, image_count = ?, video_count = ?, gif_count = ?, audio_count = ?, file_count = ?,
+         sticker_count = ?, embed_count = ?, link_count = ?
+       WHERE id = ?`,
       meta.type,
       bucket,
-      meta.createdTimestamp,
-      day,
-      hour,
-      dow,
       meta.hasReply ? 1 : 0,
       meta.replyToId,
-      meta.hasAttachment ? 1 : 0,
-      meta.hasEmbed ? 1 : 0,
-      source,
+      hasAttachment ? 1 : 0,
+      hasEmbed ? 1 : 0,
+      hasLink ? 1 : 0,
+      attachmentCount,
+      imageCount,
+      videoCount,
+      gifCount,
+      audioCount,
+      fileCount,
+      stickerCount,
+      embedCount,
+      linkCount,
+      meta.id,
     );
-    return { inserted: res.changes > 0, day };
+    return { inserted: false, updated: true, day };
   }
 
   private onMessageCreate(message: Message): void {
@@ -887,12 +1128,17 @@ export class PathaBot {
       const meta = this.messageToMeta(message);
       if (!meta) return;
       const now = Date.now();
+      let changed = false;
       tx(this.db, () => {
         this.ensureChannelForMessage(message);
         this.ensureAuthorForMessage(message);
-        const res = this.insertMessage(meta, 'gateway', now);
-        if (res.inserted) markDirty(this.db, [res.day], now);
+        const res = this.upsertMessage(meta, 'gateway', now);
+        if (res.inserted || res.updated) {
+          markDirty(this.db, [res.day], now);
+          changed = true;
+        }
       });
+      if (changed) this.changed();
     } catch (err) {
       log.warn('messageCreate failed', { error: err });
     }
@@ -901,9 +1147,30 @@ export class PathaBot {
   private onMessageUpdate(newMessage: Message | { id: string; editedTimestamp?: number | null; partial?: boolean }): void {
     try {
       if (!newMessage || ('partial' in newMessage && newMessage.partial)) return;
+      const full = newMessage as Message;
+      if ('guildId' in full && full.guildId && full.guildId !== this.config.guildId) return;
+      const now = Date.now();
+      let metadataChanged = false;
+      let day: string | null = null;
+      const existing = get<{ local_day: string }>(this.db, 'SELECT local_day FROM messages WHERE id = ?', newMessage.id);
+      if (existing && full.author && full.createdTimestamp) {
+        const meta = this.messageToMeta(full);
+        if (meta) {
+          const res = this.upsertMessage(meta, 'gateway', now);
+          if (res.updated) {
+            metadataChanged = true;
+            day = res.day;
+          }
+        }
+      }
       const edited = newMessage.editedTimestamp;
-      if (!edited) return;
-      run(this.db, 'UPDATE messages SET edited_ts = ? WHERE id = ?', edited, newMessage.id);
+      let editedChanged = false;
+      if (edited) {
+        const res = run(this.db, 'UPDATE messages SET edited_ts = ? WHERE id = ?', edited, newMessage.id);
+        editedChanged = res.changes > 0;
+      }
+      if (metadataChanged && day) markDirty(this.db, [day], now);
+      if (metadataChanged || editedChanged) this.changed();
     } catch (err) {
       log.debug('messageUpdate failed', { error: err });
     }
@@ -1326,6 +1593,7 @@ export class PathaBot {
 
           const now = Date.now();
           let insertedMessages = 0;
+          let updatedMessages = 0;
           let insertedReactions = 0;
           const days = new Set<string>();
           const list = [...fetched.values()];
@@ -1333,21 +1601,26 @@ export class PathaBot {
             for (const message of list) {
               const meta = this.messageToMeta(message);
               if (!meta) continue;
-              const res = this.insertMessage(meta, 'backfill', now);
-              if (!res.inserted) continue;
-              insertedMessages++;
+              const res = this.upsertMessage(meta, 'backfill', now);
+              if (!res.inserted && !res.updated) continue;
+              if (res.inserted) {
+                insertedMessages++;
+                insertedReactions += this.insertBackfillReactions(message, meta);
+              } else {
+                updatedMessages++;
+              }
               days.add(res.day);
-              insertedReactions += this.insertBackfillReactions(message, meta);
             }
             if (days.size > 0) markDirty(this.db, days, now);
           });
 
+          const processedMessages = insertedMessages + updatedMessages;
           const oldest = list[list.length - 1];
           prog = {
             ...prog,
             before_id: oldest ? oldest.id : prog.before_id,
             pages: prog.pages + 1,
-            messages: prog.messages + insertedMessages,
+            messages: prog.messages + processedMessages,
           };
           pagesThisChannel++;
           const isDone = fetched.size < 100;
@@ -1362,8 +1635,8 @@ export class PathaBot {
             ch.id,
           );
           this.bf.pages++;
-          this.bf.messages += insertedMessages;
-          if (insertedMessages > 0 || insertedReactions > 0) this.changed();
+          this.bf.messages += processedMessages;
+          if (processedMessages > 0 || insertedReactions > 0) this.changed();
           if (isDone) {
             if (this.bf.channelsDone < this.bf.channelsTotal) this.bf.channelsDone++;
             break;
@@ -1382,6 +1655,17 @@ export class PathaBot {
         finishedAt: this.stopping ? null : Date.now(),
       };
       if (!this.stopping && !this.fatal) {
+        if (this.messageContentActive) {
+          try {
+            setMeta(this.db, MEDIA_RESCAN_META, '1');
+          } catch {
+            /* ignore */
+          }
+        } else {
+          // The rescan ran without Message Content (intent fallback/disabled). Clear its
+          // prepared marker so a later run with Message Content re-fetches history.
+          this.clearMediaRescanPrepared();
+        }
         log.info('Backfill finished', { pages: this.bf.pages, messages: this.bf.messages, channels: this.bf.channelsTotal });
       }
       this.changed();
@@ -1404,39 +1688,42 @@ export class PathaBot {
         const ids = list.map((m) => m.id);
         const placeholders = ids.map(() => '?').join(',');
         const known = new Set(all<{ id: string }>(this.db, `SELECT id FROM messages WHERE id IN (${placeholders})`, ...ids).map((r) => r.id));
-        if (known.size === ids.length) return; // all known: nothing missed
         const now = Date.now();
         let inserted = 0;
+        let updated = 0;
         let reactions = 0;
         const days = new Set<string>();
         tx(this.db, () => {
           for (const message of list) {
-            if (known.has(message.id)) continue;
             const meta = this.messageToMeta(message);
             if (!meta) continue;
-            const res = this.insertMessage(meta, 'catchup', now);
-            if (!res.inserted) continue;
-            inserted++;
+            const res = this.upsertMessage(meta, 'catchup', now);
+            if (!res.inserted && !res.updated) continue;
+            if (res.inserted) {
+              inserted++;
+              reactions += this.insertBackfillReactions(message, meta);
+            } else {
+              updated++;
+            }
             days.add(res.day);
-            reactions += this.insertBackfillReactions(message, meta);
           }
           if (days.size > 0) markDirty(this.db, days, now);
         });
-        if (inserted > 0) {
+        const changedCount = inserted + updated;
+        if (changedCount > 0) {
           run(
             this.db,
             'UPDATE backfill_progress SET messages = messages + ?, updated_at = ? WHERE channel_id = ?',
-            inserted,
+            changedCount,
             now,
             ch.id,
           );
-          this.bf.messages += inserted;
-          log.info('Catch-up imported missed messages', { channel: ch.name, inserted, reactions });
+          this.bf.messages += changedCount;
+          log.info('Catch-up imported missed messages', { channel: ch.name, inserted, updated, reactions });
           this.changed();
         }
-        // Stop once we reach a fully known page or a short page.
-        const oldestKnown = list.some((m) => known.has(m.id));
-        if (oldestKnown || fetched.size < 100) return;
+        // Stop once we reach a page containing known messages or a short page.
+        if (known.size > 0 || fetched.size < 100) return;
         before = list[list.length - 1]?.id;
       }
     } catch (err) {

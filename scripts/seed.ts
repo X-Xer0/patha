@@ -339,11 +339,23 @@ function insertHumanMessage(
   const localDay = time.localDay(ts);
   const dow = time.localDow(ts);
 
-  // Bucket mix: 3% commands, ~27% replies, 2% system, 8% attachments, rest text.
+  // Bucket mix: 3% commands, ~27% replies, 2% system, ~10% attachments, ~8% embeds,
+  // ~10% bare links, ~3% stickers, rest text. Attachments and embeds carry media kind counts.
   const r = rand();
   let type = 0;
   let hasReply = 0;
   let hasAttachment = 0;
+  let hasEmbed = 0;
+  let hasLink = 0;
+  let attachmentCount = 0;
+  let imageCount = 0;
+  let videoCount = 0;
+  let gifCount = 0;
+  let audioCount = 0;
+  let fileCount = 0;
+  let stickerCount = 0;
+  let embedCount = 0;
+  let linkCount = 0;
   if (r < 0.03) {
     type = 20; // CHAT_INPUT_COMMAND
   } else if (r < 0.3) {
@@ -351,11 +363,45 @@ function insertHumanMessage(
     hasReply = 1;
   } else if (r < 0.32) {
     type = 7; // system message (e.g. pin notice)
-  } else if (r < 0.4) {
-    hasAttachment = 1;
+  } else {
+    const m = rand();
+    if (m < 0.045) {
+      attachmentCount = 1;
+      imageCount = 1;
+    } else if (m < 0.0625) {
+      attachmentCount = 1;
+      videoCount = 1;
+    } else if (m < 0.075) {
+      attachmentCount = 1;
+      gifCount = 1;
+    } else if (m < 0.085) {
+      attachmentCount = 1;
+      audioCount = 1;
+    } else if (m < 0.105) {
+      attachmentCount = 1;
+      fileCount = 1;
+    } else if (m < 0.13) {
+      attachmentCount = 2;
+      imageCount = 1;
+      fileCount = 1;
+    } else if (m < 0.21) {
+      // A link that Discord unfurls into an embed, sometimes with image/GIF/video media.
+      linkCount = 1;
+      embedCount = 1;
+      const mediaRoll = rand();
+      if (mediaRoll < 0.3) imageCount = 1;
+      else if (mediaRoll < 0.5) gifCount = 1;
+      else if (mediaRoll < 0.65) videoCount = 1;
+    } else if (m < 0.31) {
+      linkCount = 1;
+    } else if (m < 0.34) {
+      stickerCount = 1;
+    }
+    hasAttachment = attachmentCount > 0 ? 1 : 0;
+    hasEmbed = embedCount > 0 ? 1 : 0;
+    hasLink = linkCount > 0 ? 1 : 0;
   }
-  const bucket = messageBucket(type, hasReply === 1, hasAttachment === 1);
-  const hasEmbed = !hasAttachment && rand() < 0.05 ? 1 : 0;
+  const bucket = messageBucket(type, hasReply === 1, hasAttachment === 1, hasEmbed === 1, hasLink === 1, stickerCount > 0);
   const editedTs = rand() < 0.06 ? Math.min(now, ts + randInt(30, 900) * 1000) : null;
   const deletedAt = opts.deleted ? Math.min(now, ts + randInt(20, 600) * 1000) : null;
   const id = nextMessageId(ts);
@@ -376,6 +422,16 @@ function insertHumanMessage(
     null,
     hasAttachment,
     hasEmbed,
+    hasLink,
+    attachmentCount,
+    imageCount,
+    videoCount,
+    gifCount,
+    audioCount,
+    fileCount,
+    stickerCount,
+    embedCount,
+    linkCount,
     editedTs,
     deletedAt,
     'seed',
@@ -439,6 +495,47 @@ function humanCountsByOffset(): Map<number, number> {
   return counts;
 }
 
+function insertPlainSeedMessage(
+  stmts: Stmts,
+  id: string,
+  channelId: string,
+  authorId: string,
+  authorIsBot: number,
+  isWebhook: number,
+  ts: number,
+): void {
+  stmts.insMessage.run(
+    id,
+    channelId,
+    authorId,
+    authorIsBot,
+    isWebhook,
+    0,
+    'text',
+    ts,
+    time.localDay(ts),
+    time.localHour(ts),
+    time.localDow(ts),
+    0,
+    null,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    null,
+    null,
+    'seed',
+  );
+}
+
 function generateMessages(stmts: Stmts): void {
   const counts = humanCountsByOffset();
 
@@ -466,25 +563,25 @@ function generateMessages(stmts: Stmts): void {
         const bot = pick([bots[0], bots[0], bots[1], bots[1], bots[2], bots[2], bots[2]]);
         const ts = randomTimestampForDay(offset);
         const ch = pick([TEXT_CHANNELS[1], TEXT_CHANNELS[3], TEXT_CHANNELS[0], TEXT_CHANNELS[2]]);
-        stmts.insMessage.run(nextMessageId(ts), ch.id, bot.id, 1, 0, 0, 'text', ts, time.localDay(ts), time.localHour(ts), time.localDow(ts), 0, null, 0, 0, null, null, 'seed');
+        insertPlainSeedMessage(stmts, nextMessageId(ts), ch.id, bot.id, 1, 0, ts);
       }
       for (let n = 0; n < Math.max(0, hookPerDay + randInt(-1, 1)); n++) {
         const ts = randomTimestampForDay(offset);
         const ch = pick([TEXT_CHANNELS[1], TEXT_CHANNELS[2]]);
         const hookId = rand() < 0.5 ? 'webhook-9001' : 'webhook-9002';
-        stmts.insMessage.run(nextMessageId(ts), ch.id, hookId, 0, 1, 0, 'text', ts, time.localDay(ts), time.localHour(ts), time.localDow(ts), 0, null, 0, 0, null, null, 'seed');
+        insertPlainSeedMessage(stmts, nextMessageId(ts), ch.id, hookId, 0, 1, ts);
       }
     } else {
       for (let n = 0; n < randInt(1, 6); n++) {
         const bot = pick(bots);
         const ts = randomTimestampForDay(offset);
         const ch = pick([TEXT_CHANNELS[1], TEXT_CHANNELS[3], TEXT_CHANNELS[0]]);
-        stmts.insMessage.run(nextMessageId(ts), ch.id, bot.id, 1, 0, 0, 'text', ts, time.localDay(ts), time.localHour(ts), time.localDow(ts), 0, null, 0, 0, null, null, 'seed');
+        insertPlainSeedMessage(stmts, nextMessageId(ts), ch.id, bot.id, 1, 0, ts);
       }
       for (let n = 0; n < randInt(0, 3); n++) {
         const ts = randomTimestampForDay(offset);
         const ch = pick([TEXT_CHANNELS[1], TEXT_CHANNELS[2]]);
-        stmts.insMessage.run(nextMessageId(ts), ch.id, rand() < 0.5 ? 'webhook-9001' : 'webhook-9002', 0, 1, 0, 'text', ts, time.localDay(ts), time.localHour(ts), time.localDow(ts), 0, null, 0, 0, null, null, 'seed');
+        insertPlainSeedMessage(stmts, nextMessageId(ts), ch.id, rand() < 0.5 ? 'webhook-9001' : 'webhook-9002', 0, 1, ts);
       }
     }
   }
@@ -712,8 +809,8 @@ function main(): void {
 
   const stmts: Stmts = {
     insMessage: db.prepare(
-      `INSERT INTO messages (id, channel_id, author_id, author_is_bot, is_webhook, type, bucket, created_at, local_day, hour, dow, has_reply, reply_to_id, has_attachment, has_embed, edited_ts, deleted_at, source)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO messages (id, channel_id, author_id, author_is_bot, is_webhook, type, bucket, created_at, local_day, hour, dow, has_reply, reply_to_id, has_attachment, has_embed, has_link, attachment_count, image_count, video_count, gif_count, audio_count, file_count, sticker_count, embed_count, link_count, edited_ts, deleted_at, source)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     ),
     insReaction: db.prepare(
       `INSERT INTO reaction_events (message_id, channel_id, author_id, author_is_bot, reactor_id, reactor_is_bot, emoji_key, emoji_name, emoji_id, delta, occurred_at, local_day, source)
