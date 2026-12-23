@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { parseTriggerSeeds, type TriggerSeed } from './triggers.js';
 
 export interface AppConfig {
   version: string;
@@ -22,6 +23,12 @@ export interface AppConfig {
   enableMembers: boolean;
   /** Request Discord's privileged Message Content intent so attachments/embeds/links can be classified. */
   enableMessageContent: boolean;
+  /** Audio file played by the /playclip voice command. */
+  voiceAudioPath: string;
+  /** Optional public dashboard URL shown in bot embeds. */
+  dashboardUrl: string;
+  /** Optional default triggers seeded once when the triggers table is first populated. */
+  defaultTriggers: TriggerSeed[];
   webDistDir: string;
 }
 
@@ -67,6 +74,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
   const nodeEnv = env.NODE_ENV || 'development';
   const dataDir = env.DATA_DIR || path.resolve(process.cwd(), 'data');
   const tz = env.REPORT_TZ || 'Asia/Kolkata';
+  const bundledVoiceAudio = path.resolve(process.cwd(), 'assets', 'Standard_recording_1.mp3');
+  const voiceAudioPath = (env.VOICE_AUDIO_PATH || '').trim() || bundledVoiceAudio;
   return {
     version: readVersion(),
     nodeEnv,
@@ -75,8 +84,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     dataDir,
     dbPath: env.DATABASE_PATH || path.join(dataDir, 'patha.sqlite'),
     tz,
-    guildId: env.DISCORD_GUILD_ID || '804937561101172766',
-    clientId: env.DISCORD_CLIENT_ID || '',
+    guildId: (env.DISCORD_GUILD_ID || '').trim(),
+    clientId: (env.DISCORD_CLIENT_ID || '').trim(),
     token: (env.DISCORD_BOT_TOKEN || '').trim(),
     logLevel: env.LOG_LEVEL || 'info',
     trustProxy: bool(env.TRUST_PROXY, nodeEnv === 'production'),
@@ -87,6 +96,9 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     enablePresence: bool(env.ENABLE_PRESENCE, true),
     enableMembers: bool(env.ENABLE_MEMBERS, true),
     enableMessageContent: bool(env.ENABLE_MESSAGE_CONTENT, true),
+    voiceAudioPath,
+    dashboardUrl: (env.DASHBOARD_URL || '').trim(),
+    defaultTriggers: parseTriggerSeeds(env.DEFAULT_TRIGGERS_JSON),
     webDistDir: env.WEB_DIST_DIR || path.resolve(process.cwd(), 'dist', 'web'),
   };
 }

@@ -72,7 +72,7 @@ function makeConfig(webDistDir: string): AppConfig {
     dataDir: ':memory:',
     dbPath: ':memory:',
     tz: TZ,
-    guildId: '804937561101172766',
+    guildId: '100000000000000001',
     clientId: '',
     token: '',
     logLevel: 'error',
@@ -84,6 +84,9 @@ function makeConfig(webDistDir: string): AppConfig {
     enablePresence: true,
     enableMembers: true,
     enableMessageContent: true,
+    voiceAudioPath: 'assets/Standard_recording_1.mp3',
+    dashboardUrl: '',
+    defaultTriggers: [],
     webDistDir,
   };
 }
@@ -101,11 +104,11 @@ beforeAll(() => {
   run(
     db,
     `INSERT INTO guild (id, name, icon, description, created_at, member_count, boost_tier, boost_count, updated_at)
-     VALUES ('804937561101172766', 'Patha Zone', NULL, NULL, ?, 1, 0, 0, ?)`,
+     VALUES ('100000000000000001', 'Test Guild', NULL, NULL, ?, 1, 0, 0, ?)`,
     Date.UTC(2021, 0, 30),
     now,
   );
-  upsertChannel(db, { id: 'c1', type: 0, name: 'chill-chat', parentId: null, position: 0 }, now);
+  upsertChannel(db, { id: 'c1', type: 0, name: 'general', parentId: null, position: 0 }, now);
   upsertMember(db, { id: '1', username: 'alice', globalName: 'Alice', displayName: 'Alice', avatar: null, isBot: false, joinedAt: now - 86_400_000 }, now);
   run(
     db,
@@ -146,7 +149,7 @@ describe('read-only API', () => {
     expect(body.range.days).toBe(30);
     expect(body.hasData).toBe(true);
     expect(body.overview.messages.current).toBe(1);
-    expect(body.guild.id).toBe('804937561101172766');
+    expect(body.guild.id).toBe('100000000000000001');
     expect(body.timezone).toBe(TZ);
     expect(typeof body.generatedAt).toBe('number');
   });

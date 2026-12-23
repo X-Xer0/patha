@@ -17,7 +17,7 @@ function makeConfig(overrides: Partial<AppConfig> = {}): AppConfig {
     dataDir: ':memory:',
     dbPath: ':memory:',
     tz: 'Asia/Kolkata',
-    guildId: '804937561101172766',
+    guildId: '100000000000000001',
     clientId: '',
     token: '',
     logLevel: 'error',
@@ -29,6 +29,9 @@ function makeConfig(overrides: Partial<AppConfig> = {}): AppConfig {
     enablePresence: true,
     enableMembers: true,
     enableMessageContent: true,
+    voiceAudioPath: 'assets/Standard_recording_1.mp3',
+    dashboardUrl: '',
+    defaultTriggers: [],
     webDistDir: 'dist/web',
     ...overrides,
   };

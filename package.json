@@ -3,7 +3,7 @@
   "version": "1.0.0",
   "private": true,
   "type": "module",
-  "description": "Patha Zone — public activity dashboard and metadata-only Discord bot for the Patha Zone server.",
+  "description": "Patha — self-hosted Discord activity dashboard and bot.",
   "license": "MIT",
   "engines": {
     "node": ">=22"
@@ -20,12 +20,14 @@
     "seed": "tsx scripts/seed.ts"
   },
   "dependencies": {
+    "@discordjs/voice": "^0.19.2",
     "@fastify/static": "^11.0.0",
     "@fontsource-variable/bricolage-grotesque": "^5.3.2",
     "@fontsource-variable/dm-sans": "^5.3.1",
     "@fontsource-variable/geist-mono": "^5.3.1",
     "discord.js": "^14.28.1",
     "fastify": "^5.12.10",
+    "opusscript": "^0.0.8",
     "react": "^19.3.1",
     "react-dom": "^19.3.1"
   },

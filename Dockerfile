@@ -22,10 +22,12 @@ ENV NODE_ENV=production \
 COPY --from=build /app/package.json ./package.json
 COPY --from=build /app/node_modules ./node_modules
 COPY --from=build /app/dist ./dist
+COPY --from=build /app/assets ./assets
 
+# FFmpeg decodes the MP3 clip used by /playclip; @discordjs/voice encodes it to Opus.
 # The SQLite database lives on a volume mounted at /data
 # (Railway Volume, or `docker run -v patha-data:/data` when self-hosting).
-RUN mkdir -p /data
+RUN apk add --no-cache ffmpeg && mkdir -p /data
 EXPOSE 3000
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \

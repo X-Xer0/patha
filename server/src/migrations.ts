@@ -186,6 +186,18 @@ const MIGRATIONS: string[] = [
   UPDATE messages SET attachment_count = 1, file_count = 1 WHERE has_attachment = 1;
   UPDATE messages SET embed_count = 1 WHERE has_embed = 1;
   `,
+  // v3 — automatic chat triggers (custom triggers created via /trigger, plus optional env defaults)
+  `
+  CREATE TABLE IF NOT EXISTS triggers (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    trigger_norm TEXT NOT NULL UNIQUE,
+    trigger_text TEXT NOT NULL,
+    response TEXT NOT NULL,
+    created_by TEXT,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
+  );
+  `,
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.length;

@@ -1,16 +1,14 @@
-# Patha Zone — Activity Dashboard
+# Patha — Activity Dashboard
 
-A free, public, read-only statistics dashboard for the private Discord server **Patha Zone**.
-A small bot named **Patha** records message, reaction, voice, presence and membership metadata, and a single self-hosted web app presents it as a dashboard.
-
-Live dashboard: **https://patha-production.up.railway.app**
+A self-hosted, read-only statistics dashboard and bot for a Discord community.
+The bot records message, reaction, voice, presence and membership metadata, answers slash commands for every dashboard section, auto-replies to configured chat triggers, and can play a voice clip on demand, while a single self-hosted web app presents the data as a dashboard.
 
 ## What the dashboard shows
 
-The dashboard covers nine sections, with rolling **7, 30, 90 day** and **all-time** ranges (default 30 days). All day and hour buckets use **IST (Asia/Kolkata)**.
+The dashboard covers nine sections, with rolling **7, 30, 90 day** and **all-time** ranges (default 30 days). All day and hour buckets use the configured reporting timezone (`REPORT_TZ`).
 
 1. **Overview** — headline totals, previous-period comparison, activity chart with a peak marker, four stat cards, and an optional data table.
-2. **Activity by hour** — Monday-first weekday × hour heatmap with busiest day/hour and late-night share.
+2. **Activity by hour** — weekday × hour heatmap with busiest day/hour and late-night share.
 3. **Live now** — presence counts, who is online, who is in voice, and recent message rate (only when the bot is connected).
 4. **Members** — most active members by messages, voice time, reactions received, or active days.
 5. **Channels** — message and voice activity by text, voice, and other channels.
@@ -21,7 +19,7 @@ The dashboard covers nine sections, with rolling **7, 30, 90 day** and **all-tim
 
 ## Privacy and data policy
 
-- **Metadata only.** Patha never stores message text, URLs, attachments, embeds, stickers, or user status strings. With Discord's Message Content intent enabled it inspects `content`, attachments, embeds and stickers transiently in memory to derive counts and flags (attachment/embed/link presence and image/video/GIF/audio/file/sticker/embed/link counts), then discards them. Stored fields are Discord IDs, channel names, timestamps, message type and media counts/flags, emoji identifiers, voice session timings, presence counts, and join/leave events.
+- **Metadata only.** Patha never stores message text, URLs, attachments, embeds, stickers, or user status strings. With Discord's Message Content intent enabled it inspects `content`, attachments, embeds and stickers transiently in memory to derive counts and flags (attachment/embed/link presence and image/video/GIF/audio/file/sticker/embed/link counts) and to match automatic chat triggers, then discards them. Stored fields are Discord IDs, channel names, timestamps, message type and media counts/flags, emoji identifiers, voice session timings, presence counts, join/leave events, and the trigger phrases/responses you explicitly configure.
 - **Public by design.** The dashboard is public and read-only. Member display names and avatars are shown publicly, including for former members who sent messages. Do not deploy it for a community whose members have not agreed to this.
 - **Presence** is only sampled as aggregate online/idle/DND/offline counts (for trends) and shown per member **live only**; per-member presence history is never stored.
 - **No login, no cookies, no tracking.** There are no write endpoints. The API and assets are read-only; non-GET/HEAD methods are rejected with `405`.
@@ -44,7 +42,7 @@ The dashboard covers nine sections, with rolling **7, 30, 90 day** and **all-tim
 
 One Node process serves both the API and the built frontend, runs the Discord bot in the same process, and keeps everything in one SQLite database:
 
-- **Backend:** Node 24 (>= 22.5), TypeScript, [discord.js](https://discord.js.org/) 14, [Fastify](https://fastify.dev/) 5, built-in `node:sqlite` (`DatabaseSync`) in WAL mode.
+- **Backend:** Node 24 (>= 22.5), TypeScript, [discord.js](https://discord.js.org/) 14, [@discordjs/voice](https://discord.js.org/) for the voice clip, [Fastify](https://fastify.dev/) 5, built-in `node:sqlite` (`DatabaseSync`) in WAL mode.
 - **Data model:** raw metadata tables (`messages`, `reaction_events`, `voice_sessions`, `presence_samples`, `member_events`, `members`, `channels`, `guild`) plus idempotent rollups (`daily_stats`, `hourly_stats`) recomputed from dirty-day markers.
 - **Frontend:** React 19, Vite 8, hand-written CSS, custom SVG charts, self-hosted variable fonts. No analytics, no third-party scripts, no external CDNs at runtime.
 - **Delivery:** one Docker image; a mounted volume at `/data` holds `patha.sqlite`.
@@ -58,8 +56,9 @@ One Node process serves both the API and the built frontend, runs the Discord bo
 ## Repository layout
 
 ```
-server/src/        API, bot, queries, rollups, migrations, time helpers
+server/src/        API, bot, slash commands, triggers, voice clip, queries, rollups, migrations, time helpers
 web/src/           React dashboard (components, sections, charts, styles)
+assets/            Bundled audio clip for /playclip
 scripts/seed.ts    Deterministic demo data generator
 tests/             Vitest unit and API tests
 Dockerfile         Multi-stage production image
@@ -69,7 +68,7 @@ railway.toml       Railway build/deploy settings
 
 ## Local development
 
-Requirements: Node **22.5+** (24 recommended) and npm.
+Requirements: Node **22.5+** (24 recommended) and npm. Voice playback also needs `ffmpeg` on `PATH`.
 
 ```bash
 npm ci
@@ -84,7 +83,7 @@ npm run dev:web
 Useful commands:
 
 ```bash
-npm test            # 58 unit + API tests (Vitest)
+npm test            # unit and API tests (Vitest)
 npm run typecheck   # TypeScript checks for server and web
 npm run build       # Builds dist/web and dist/server
 npm start           # Runs the production build on PORT (default 3000)
@@ -103,7 +102,7 @@ Copy `.env.example` to `.env` (it is git-ignored) and set values as needed. The 
 | Variable | Default | Purpose |
 | --- | --- | --- |
 | `DISCORD_BOT_TOKEN` | _(empty)_ | Bot token. Empty runs the dashboard without live tracking. |
-| `DISCORD_GUILD_ID` | `804937561101172766` | Server to track. |
+| `DISCORD_GUILD_ID` | _(empty)_ | Server (guild) to track. Required for the bot. |
 | `DISCORD_CLIENT_ID` | _(empty)_ | Application ID (informational). |
 | `REPORT_TZ` | `Asia/Kolkata` | IANA timezone for all day/hour buckets. Set before first run. |
 | `DATA_DIR` | `./data` | Directory for the SQLite database. |
@@ -116,7 +115,10 @@ Copy `.env.example` to `.env` (it is git-ignored) and set values as needed. The 
 | `BACKFILL_MAX_PAGES` | `0` | Per-channel page cap; `0` = full history. |
 | `ENABLE_MEMBERS` | `true` | Request Server Members intent (roster, joins/leaves). |
 | `ENABLE_PRESENCE` | `true` | Request Presence intent (live online counts). |
-| `ENABLE_MESSAGE_CONTENT` | `true` | Request Message Content intent for attachment/embed/link/sticker metadata detection. Requires the portal toggle. |
+| `ENABLE_MESSAGE_CONTENT` | `true` | Request Message Content intent for attachment/embed/link/sticker metadata detection and chat triggers. Requires the portal toggle. |
+| `VOICE_AUDIO_PATH` | `./assets/Standard_recording_1.mp3` | Audio file played by `/playclip`. |
+| `DASHBOARD_URL` | _(empty)_ | Optional public dashboard URL shown in bot embeds. |
+| `DEFAULT_TRIGGERS_JSON` | _(empty)_ | Optional JSON array of `{"trigger":"...","response":"..."}` pairs seeded once per database. |
 | `PRESENCE_SAMPLE_SEC` | `300` | Aggregate presence sample interval (min 30). |
 | `HEARTBEAT_SEC` | `15` | Bot heartbeat interval (min 5). |
 | `WEB_DIST_DIR` | `./dist/web` | Built frontend directory. |
@@ -137,7 +139,7 @@ Security: strict Content-Security-Policy, `X-Content-Type-Options`, `X-Frame-Opt
 
 1. Create a Railway project from this repository (root directory contains `Dockerfile` / `railway.toml`). Railway builds the Docker image with `railway.toml`.
 2. Add a **Volume** mounted at `/data` to the service.
-3. Set service variables: `DISCORD_BOT_TOKEN`, `DISCORD_GUILD_ID`, `DISCORD_CLIENT_ID`, `REPORT_TZ=Asia/Kolkata`, `DATA_DIR=/data`, `NODE_ENV=production`.
+3. Set service variables: `DISCORD_BOT_TOKEN`, `DISCORD_GUILD_ID`, `DISCORD_CLIENT_ID`, `REPORT_TZ`, `DATA_DIR=/data`, `NODE_ENV=production`, plus optional `DASHBOARD_URL` and `DEFAULT_TRIGGERS_JSON`.
 4. Deploy, then generate a public domain under **Settings → Networking → Generate Domain**.
 5. Open the domain and check `/api/health`: `bot.ready` should become `true` and backfill progress should advance.
 
@@ -154,14 +156,50 @@ docker run -d --name patha \
   patha
 ```
 
+## Bot commands (slash commands)
+
+Slash commands are registered automatically for the configured guild (`DISCORD_GUILD_ID`) on startup and are available to everyone in the server. Every command mirrors a section of the dashboard; range commands accept `range: 7d | 30d | 90d | all` (default `30d`, calendar days in `REPORT_TZ`).
+
+| Command | Dashboard section |
+| --- | --- |
+| `/overview [range]` | Headline totals, previous-period comparisons, peak day, averages, tracking since |
+| `/live` | Online/idle/DND counts, online members, voice channels, recent message rate |
+| `/activity [range]` | Busiest weekday/hour, late-night share, top weekday × hour slots |
+| `/members [range] [sort] [limit]` | Leaderboard sorted by messages, voice time, reactions received, or active days |
+| `/channels [range] [sort] [limit]` | Channel activity sorted by messages or voice time |
+| `/voice [range]` | Voice totals, sessions, peak concurrency, avg session, top members/channels |
+| `/messages [range]` | Message mix: types, media, author types, flags |
+| `/reactions [range]` | Top emojis, top givers and receivers |
+| `/membership [range]` | Current count, joins, leaves, net change, recent joins |
+| `/status` | Bot connection, Message Content mode, backfill progress, stored counts |
+| `/trigger add\|remove\|list` | Manage automatic chat triggers (add/remove require **Manage Server**) |
+| `/playclip` | Join the caller's voice channel, play the configured clip, then leave |
+| `/help` | List all commands |
+
+### Automatic chat triggers
+
+When a human member sends a configured phrase anywhere in the server, the bot replies in the same channel. Each phrase must match the whole message exactly, ignoring letter case, collapsing extra whitespace, and treating a trailing `?` as optional; typos or extra words do not match. Bots and webhooks are ignored.
+
+Manage triggers in Discord:
+
+- `/trigger add <trigger> <response>` — create a trigger, or update the response of an existing one
+- `/trigger remove <trigger>` — delete a trigger (with autocomplete)
+- `/trigger list` — list all triggers
+
+Triggers live in the `triggers` table. To preseed defaults on a fresh deployment without committing them to the repository, set `DEFAULT_TRIGGERS_JSON` to a JSON array of `{"trigger":"...","response":"..."}` objects; the bot inserts them once and records that seeding has run, so deleted triggers do not come back. Trigger replies require the Message Content intent; with it disabled, message content is empty and automatic triggers cannot match.
+
+### Voice clip command
+
+Run `/playclip` while connected to a voice channel: the bot joins that channel, plays the configured audio file (`VOICE_AUDIO_PATH`, default `assets/Standard_recording_1.mp3`), and leaves when playback finishes. Starting another `/playclip` stops the previous clip first. The Docker image bundles `ffmpeg`; local runs need `ffmpeg` on `PATH` and the `opusscript` dependency (already in `package.json`). The bot needs **Connect** and **Speak** in the target voice channel.
+
 ## Discord bot setup
 
-- Application: **Patha** (`1584475019248009238`).
-- Bot settings: **Public Bot** on (optional), **Requires OAuth2 Code Grant** off, privileged intents **Server Members**, **Presence** and **Message Content** enabled.
-- Message Content is required for attachments, embeds, links and stickers to appear in Discord events and history fetches. After enabling it, restart the bot; the first backfill pass re-scans existing channel history once so older messages receive media flags and counts.
+- Create a Discord application and bot in the [Discord Developer Portal](https://discord.com/developers/applications).
+- Enable the privileged intents **Server Members**, **Presence** and **Message Content** (or disable them through the corresponding `ENABLE_*` variables).
+- Message Content is required for attachments, embeds, links and stickers to appear in Discord events and history fetches, and for automatic chat triggers. After enabling it, restart the bot; the first backfill pass re-scans existing channel history once so older messages receive media flags and counts.
 - If the Message Content toggle is off, the bot falls back to connecting without that intent and reports the reduced mode in the dashboard; `ENABLE_MESSAGE_CONTENT=false` does the same intentionally.
-- Permissions needed: **View Channels**, **Read Message History**, **Connect** (Administrator is not required).
-- The bot only needs to be invited to the Patha Zone server (`804937561101172766`). Private channels it cannot view will be reported as blocked in the backfill status.
+- Permissions needed: **View Channels**, **Read Message History**, **Send Messages**, **Connect**, **Speak** (Administrator is not required). Invite the bot with both the `bot` and `applications.commands` scopes so slash commands can be registered.
+- Invite the bot to the server set in `DISCORD_GUILD_ID`. Private channels it cannot view will be reported as blocked in the backfill status.
 
 ## License
 

@@ -196,7 +196,7 @@ export function App() {
     return (
       <div className="boot">
         <div className="boot-card">
-          <img src="/guild-icon.webp" alt="" />
+          <img src="/favicon.svg" alt="" />
           {initialError ? (
             <>
               <h1>Could not load the dashboard</h1>
@@ -207,7 +207,7 @@ export function App() {
             </>
           ) : (
             <>
-              <h1>Loading Patha Zone</h1>
+              <h1>Loading Patha</h1>
               <p>Fetching the latest server statistics.</p>
               <div className="spin" role="status" aria-label="Loading" />
             </>
@@ -219,8 +219,8 @@ export function App() {
 
   const currentLive = live ?? data.live;
   const onlineNow = currentLive.online.online + currentLive.online.idle + currentLive.online.dnd;
-  const iconSrc = data.guild.iconUrl ?? '/guild-icon.webp';
-  const serverName = data.guild.name || 'Patha Zone';
+  const iconSrc = data.guild.iconUrl ?? '/favicon.svg';
+  const serverName = data.guild.name || 'Patha';
   const backfill = currentLive.bot.backfill;
 
   const topLiveClass = currentLive.hasLive ? '' : currentLive.bot.error ? ' err' : ' off';

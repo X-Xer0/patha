@@ -139,10 +139,10 @@ export function resolveRange(db: DB, time: TimeHelpers, key: RangeKey, now = Dat
 
 function guildInfo(db: DB): GuildInfo {
   const g = getGuildRow(db);
-  if (!g) return { id: '', name: 'Patha Zone', iconUrl: null, createdAt: null, description: null };
+  if (!g) return { id: '', name: 'Patha', iconUrl: null, createdAt: null, description: null };
   return {
     id: g.id,
-    name: g.name || 'Patha Zone',
+    name: g.name || 'Patha',
     iconUrl: guildIconUrl(g.id, g.icon),
     createdAt: g.created_at,
     description: g.description,

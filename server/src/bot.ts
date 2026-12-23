@@ -1,9 +1,13 @@
+import fs from 'node:fs';
 import {
   Client,
   Events,
   GatewayIntentBits,
+  MessageFlags,
   Partials,
+  PermissionFlagsBits,
   ChannelType,
+  type ChatInputCommandInteraction,
   type Collection,
   type Guild,
   type GuildChannel,
@@ -19,6 +23,12 @@ import {
   type VoiceState,
 } from 'discord.js';
 import { classifyMessageMedia, messageBucket, emojiKey, type EmbedLike } from './classify.js';
+import {
+  commandData,
+  handleAutocomplete,
+  handleChatCommand,
+  type CommandContext,
+} from './commands.js';
 import type { AppConfig } from './config.js';
 import {
   all,
@@ -37,7 +47,9 @@ import {
 import { log } from './log.js';
 import { closeOpenVoiceSessions, flushDirty, markDirty } from './rollups.js';
 import type { TimeHelpers } from './time.js';
+import { findTriggerMatch, seedDefaultTriggers } from './triggers.js';
 import type { BackfillInfo, BotInfo, LiveInfo, LiveMember, LiveVoiceChannel, PresenceStatus } from './types.js';
+import { VoiceClipPlayer } from './voice.js';
 
 interface BotDeps {
   db: DB;
@@ -177,6 +189,8 @@ export class PathaBot {
   private mediaRescanPrepared = false;
   private messageContentActive = false;
   private contentFallbackTried = false;
+  private commandsRegistered = false;
+  private readonly clipPlayer = new VoiceClipPlayer();
 
   private botIds = new Set<string>();
   private knownMembers = new Set<string>();
@@ -206,6 +220,12 @@ export class PathaBot {
     this.startTimers();
     setMeta(this.db, 'last_heartbeat_at', String(Date.now()));
     markDirty(this.db, [this.time.localDay(Date.now())]);
+    try {
+      const seeded = seedDefaultTriggers(this.db, this.config.defaultTriggers);
+      if (seeded > 0) log.info('Seeded default triggers', { count: seeded });
+    } catch (err) {
+      log.warn('Failed to seed default triggers', { error: err });
+    }
 
     if (!this.config.token) {
       this.st.configured = false;
@@ -248,6 +268,11 @@ export class PathaBot {
     this.stopping = true;
     for (const t of this.timers) clearInterval(t);
     this.timers = [];
+    try {
+      this.clipPlayer.stop();
+    } catch {
+      /* ignore */
+    }
     try {
       this.samplePresence();
       closeOpenVoiceSessions(this.db, this.time, 'shutdown');
@@ -606,10 +631,125 @@ export class PathaBot {
 
     client.on(Events.VoiceStateUpdate, (oldState, newState) => this.onVoiceStateUpdate(oldState, newState));
 
+    client.on(Events.InteractionCreate, (interaction) => {
+      if (interaction.isAutocomplete()) {
+        void handleAutocomplete(interaction, { db: this.db });
+        return;
+      }
+      if (!interaction.isChatInputCommand()) return;
+      this.touch();
+      void this.onChatCommand(interaction);
+    });
+
     client.on(Events.PresenceUpdate, (_oldPresence, newPresence) => {
       if (newPresence.guild?.id !== this.config.guildId) return;
       this.touch();
     });
+  }
+
+  // -------------------------------------------------------------------------
+  // Slash commands + voice clip
+  // -------------------------------------------------------------------------
+
+  private async registerSlashCommands(guild: Guild): Promise<void> {
+    if (this.commandsRegistered) return;
+    try {
+      const data = commandData();
+      await guild.commands.set(data);
+      this.commandsRegistered = true;
+      log.info('Registered slash commands', { count: data.length, guildId: guild.id });
+    } catch (err) {
+      log.warn('Failed to register slash commands', { error: err });
+    }
+  }
+
+  private async onChatCommand(interaction: ChatInputCommandInteraction): Promise<void> {
+    const ctx: CommandContext = {
+      db: this.db,
+      time: this.time,
+      config: this.config,
+      getLiveInfo: (now?: number) => this.getLiveInfo(now),
+      getBotInfo: () => this.getBotInfo(),
+      playClip: (i) => this.playClipCommand(i),
+    };
+    try {
+      await handleChatCommand(interaction, ctx);
+    } catch (err) {
+      log.warn('slash command failed', { command: interaction.commandName, error: err });
+      try {
+        if (interaction.deferred || interaction.replied) {
+          await interaction.editReply({ content: 'Something went wrong while running that command.' });
+        } else {
+          await interaction.reply({
+            content: 'Something went wrong while running that command.',
+            flags: MessageFlags.Ephemeral,
+          });
+        }
+      } catch {
+        /* ignore */
+      }
+    }
+  }
+
+  private async playClipCommand(interaction: ChatInputCommandInteraction): Promise<void> {
+    const guild = interaction.guild;
+    const member = interaction.member as GuildMember | null;
+    const channel = member?.voice?.channel ?? null;
+    if (!guild || guild.id !== this.config.guildId) {
+      await interaction.reply({
+        content: 'This command only works inside the configured server.',
+        flags: MessageFlags.Ephemeral,
+      });
+      return;
+    }
+    if (!channel) {
+      await interaction.reply({
+        content: 'Join a voice channel first, then run `/playclip` again.',
+        flags: MessageFlags.Ephemeral,
+      });
+      return;
+    }
+    if (!channel.isVoiceBased()) {
+      await interaction.reply({
+        content: 'That channel is not a voice channel.',
+        flags: MessageFlags.Ephemeral,
+      });
+      return;
+    }
+    const audioPath = this.config.voiceAudioPath;
+    if (!fs.existsSync(audioPath)) {
+      log.warn('voice audio file missing', { audioPath });
+      await interaction.reply({
+        content: 'The voice clip file is missing on the bot host. Set `VOICE_AUDIO_PATH` to a valid audio file.',
+        flags: MessageFlags.Ephemeral,
+      });
+      return;
+    }
+    const me = guild.members.me;
+    const perms = me ? channel.permissionsFor(me) : null;
+    if (
+      perms &&
+      (!perms.has(PermissionFlagsBits.Connect) || !perms.has(PermissionFlagsBits.Speak))
+    ) {
+      await interaction.reply({
+        content: `I need **Connect** and **Speak** permissions in <#${channel.id}> to play the clip.`,
+        flags: MessageFlags.Ephemeral,
+      });
+      return;
+    }
+
+    await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+    try {
+      await this.clipPlayer.play(channel, audioPath);
+      await interaction.editReply({
+        content: `Joining <#${channel.id}> and playing the clip. I'll leave as soon as it finishes.`,
+      });
+    } catch (err) {
+      log.warn('playclip failed', { error: err, channelId: channel.id });
+      await interaction.editReply({
+        content: `Couldn't play the clip. Make sure I have Connect and Speak permissions in <#${channel.id}>.`,
+      });
+    }
   }
 
   // -------------------------------------------------------------------------
@@ -692,6 +832,7 @@ export class PathaBot {
       this.st.status = 'ready';
       if (!getMeta(this.db, 'tracking_since')) setMeta(this.db, 'tracking_since', String(Date.now()));
       this.upsertGuildRow(guild);
+      await this.registerSlashCommands(guild);
 
       // Channels
       try {
@@ -1124,6 +1265,9 @@ export class PathaBot {
   private onMessageCreate(message: Message): void {
     if (message.guildId !== this.config.guildId) return;
     this.touch();
+    if (!message.author?.bot && !message.webhookId && message.content) {
+      void this.respondToTrigger(message);
+    }
     try {
       const meta = this.messageToMeta(message);
       if (!meta) return;
@@ -1141,6 +1285,22 @@ export class PathaBot {
       if (changed) this.changed();
     } catch (err) {
       log.warn('messageCreate failed', { error: err });
+    }
+  }
+
+  /** Auto-reply when a message exactly matches a configured trigger phrase (case-insensitive). */
+  private async respondToTrigger(message: Message): Promise<void> {
+    try {
+      const match = findTriggerMatch(this.db, message.content ?? '');
+      if (!match) return;
+      const channel = message.channel as
+        | { send?: (options: { content: string; allowedMentions: { parse: never[] } }) => Promise<unknown> }
+        | null
+        | undefined;
+      if (typeof channel?.send !== 'function') return;
+      await channel.send({ content: match.response, allowedMentions: { parse: [] } });
+    } catch (err) {
+      log.warn('automatic trigger reply failed', { error: err });
     }
   }
 

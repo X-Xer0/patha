@@ -67,19 +67,19 @@ function splitInts(total: number, weights: number[]): number[] {
 // ---------------------------------------------------------------------------
 
 const TZ = 'Asia/Kolkata';
-const GUILD_ID = '804937561101172766';
-const GUILD_NAME = 'Patha Zone';
-const GUILD_ICON = 'aa12df433b650e3d0883e14b7c3afc60';
+const GUILD_ID = '100000000000000001';
+const GUILD_NAME = 'Demo Server';
+const GUILD_ICON = '0123456789abcdef0123456789abcdef';
 
 const HUMAN_NAMES = [
-  'Arjun', 'Meera', 'Kabir', 'Ishaan', 'Ananya', 'Riya', 'Aditya', 'Sara', 'Nikhil', 'Diya',
-  'Vivaan', 'Kiara', 'Rohan', 'Tara', 'Dev', 'Zoya', 'Aryan', 'Naina', 'Kunal', 'Ishita',
-  'Yash', 'Pooja', 'Manav', 'Sneha', 'Rahul', 'Aisha', 'Varun', 'Neha', 'Karan', 'Nidhi',
-  'Sameer', 'Priya', 'Aakash', 'Simran', 'Harsh', 'Divya', 'Om', 'Kavya', 'Gaurav', 'Ritika',
-  'Sahil', 'Muskan', 'Dhruv', 'Anjali', 'Rohit', 'Payal', 'Aman', 'Bhavya',
+  'Alice', 'Blake', 'Casey', 'Drew', 'Elliot', 'Finley', 'Gray', 'Harper', 'Indigo', 'Jules',
+  'Kai', 'Lane', 'Marlow', 'Noor', 'Oakley', 'Parker', 'Quinn', 'Reese', 'Sage', 'Taylor',
+  'Umber', 'Vale', 'Wren', 'Xen', 'Yuki', 'Zane', 'Ari', 'Bay', 'Cameron', 'Dakota',
+  'Emery', 'Frankie', 'Glenn', 'Hollis', 'Ira', 'Jordan', 'Kerry', 'Logan', 'Morgan', 'Nico',
+  'Ollie', 'Perry', 'Remy', 'Shay', 'Toby', 'Uma', 'Vic', 'Wynn',
 ];
-const FORMER_NAMES = ['Tanya', 'Vikram', 'Farhan'];
-const BOT_NAMES = ['Patha', 'Badge', 'Dank Memer'];
+const FORMER_NAMES = ['Avery', 'Devon', 'Riley'];
+const BOT_NAMES = ['Patha', 'Helper Bot', 'Music Bot'];
 const ALL_HUMAN_NAMES = [...HUMAN_NAMES, ...FORMER_NAMES];
 
 const HUMAN_COUNT = HUMAN_NAMES.length; // 48 current members
@@ -89,28 +89,28 @@ const idFor = (i: number) => (300000000000000000n + BigInt(i + 1) * 1000n + 7n).
 const botIdFor = (i: number) => (400000000000000000n + BigInt(i + 1) * 1000n + 3n).toString();
 
 const CATS = [
-  { id: '806160060996780100', name: 'Chat' },
-  { id: '806160060996780101', name: 'Media' },
-  { id: '806160060996780102', name: 'Info' },
-  { id: '806160060996780103', name: 'Voice' },
+  { id: '100000000000000100', name: 'Chat' },
+  { id: '100000000000000101', name: 'Media' },
+  { id: '100000000000000102', name: 'Info' },
+  { id: '100000000000000103', name: 'Voice' },
 ];
 
 const TEXT_CHANNELS = [
-  { id: '806160060996780052', name: 'chill-chat', cat: CATS[0].id, weight: 0.44 },
-  { id: '806160060996780053', name: 'memes', cat: CATS[1].id, weight: 0.2 },
-  { id: '806160060996780055', name: 'youthoob', cat: CATS[1].id, weight: 0.07 },
-  { id: '806160060996780056', name: 'dank-memer', cat: CATS[1].id, weight: 0.08 },
-  { id: '806160060996780054', name: 'music', cat: CATS[1].id, weight: 0.085 },
-  { id: '806160060996780057', name: 'sky', cat: CATS[0].id, weight: 0.06 },
-  { id: '806160060996780058', name: 'afafaw', cat: CATS[0].id, weight: 0.05 },
-  { id: '806160060996780059', name: 'rules', cat: CATS[2].id, weight: 0.015 },
+  { id: '100000000000000052', name: 'general', cat: CATS[0].id, weight: 0.44 },
+  { id: '100000000000000053', name: 'memes', cat: CATS[1].id, weight: 0.2 },
+  { id: '100000000000000055', name: 'clips', cat: CATS[1].id, weight: 0.07 },
+  { id: '100000000000000056', name: 'bots', cat: CATS[1].id, weight: 0.08 },
+  { id: '100000000000000054', name: 'music', cat: CATS[1].id, weight: 0.085 },
+  { id: '100000000000000057', name: 'off-topic', cat: CATS[0].id, weight: 0.06 },
+  { id: '100000000000000058', name: 'introductions', cat: CATS[0].id, weight: 0.05 },
+  { id: '100000000000000059', name: 'rules', cat: CATS[2].id, weight: 0.015 },
 ];
 
 const VOICE_CHANNELS = [
-  { id: '806160060996780060', name: 'Lounge', weight: 0.55 },
-  { id: '806160060996780061', name: 'Music', weight: 0.22 },
-  { id: '806160060996780062', name: 'Study', weight: 0.13 },
-  { id: '806160060996780063', name: 'Gaming', weight: 0.1 },
+  { id: '100000000000000060', name: 'Lounge', weight: 0.55 },
+  { id: '100000000000000061', name: 'Music', weight: 0.22 },
+  { id: '100000000000000062', name: 'Study', weight: 0.13 },
+  { id: '100000000000000063', name: 'Gaming', weight: 0.1 },
 ];
 
 // Monday-first weekday multipliers (0 = Mon ... 6 = Sun)

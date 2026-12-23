@@ -165,7 +165,7 @@ function insertVoice(userId: string, channelId: string, startedAt: number, ended
 
 beforeAll(() => {
   db = openDb(':memory:');
-  upsertChannel(db, { id: 'c1', type: 0, name: 'chill-chat', parentId: null, position: 0 }, NOW);
+  upsertChannel(db, { id: 'c1', type: 0, name: 'general', parentId: null, position: 0 }, NOW);
   upsertChannel(db, { id: 'c2', type: 0, name: 'memes', parentId: null, position: 1 }, NOW);
   upsertChannel(db, { id: 'v1', type: 2, name: 'Lounge', parentId: null, position: 0 }, NOW);
 
