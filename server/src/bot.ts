@@ -22,6 +22,7 @@ import {
   type User,
   type VoiceState,
 } from 'discord.js';
+import { AiResponder, normalizeMentionText, type AiImageInput } from './ai.js';
 import { classifyMessageMedia, messageBucket, emojiKey, type EmbedLike } from './classify.js';
 import {
   commandData,
@@ -56,6 +57,8 @@ interface BotDeps {
   time: TimeHelpers;
   config: AppConfig;
   onChange?: () => void;
+  /** Optional fetch override for tests. */
+  fetchImpl?: typeof fetch;
 }
 
 interface BotState {
@@ -133,6 +136,46 @@ export function buildGatewayIntents(
   return intents;
 }
 
+function isBotMentioned(message: Message, content: string, botId: string): boolean {
+  const users = (message.mentions as unknown as { users?: { has?: (id: string) => boolean } } | undefined)?.users;
+  if (users && typeof users.has === 'function' && users.has(botId)) return true;
+  const escaped = botId.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return new RegExp(`<@!?${escaped}>`).test(content);
+}
+
+function channelParentId(channel: unknown): string | null {
+  if (!channel || typeof channel !== 'object') return null;
+  const c = channel as { parentId?: unknown; parent?: { id?: unknown } | null };
+  if (typeof c.parentId === 'string' && c.parentId) return c.parentId;
+  if (c.parent && typeof c.parent.id === 'string' && c.parent.id) return c.parent.id;
+  return null;
+}
+
+function collectImageAttachments(message: Message): AiImageInput[] {
+  const attachments = message.attachments as unknown as { values?: () => Iterable<unknown> } | null | undefined;
+  if (!attachments || typeof attachments.values !== 'function') return [];
+  const out: AiImageInput[] = [];
+  for (const item of attachments.values()) {
+    if (!item || typeof item !== 'object') continue;
+    const a = item as { url?: unknown; contentType?: unknown; size?: unknown; name?: unknown; filename?: unknown };
+    if (typeof a.url !== 'string' || !a.url) continue;
+    const contentType = typeof a.contentType === 'string' ? a.contentType : null;
+    const name = typeof a.name === 'string' ? a.name : typeof a.filename === 'string' ? a.filename : '';
+    const looksImage = contentType
+      ? /^image\//i.test(contentType)
+      : /\.(png|jpe?g|webp|gif)(\?|$)/i.test(a.url) || /\.(png|jpe?g|webp|gif)$/i.test(name);
+    if (!looksImage) continue;
+    out.push({
+      url: a.url,
+      contentType,
+      size: typeof a.size === 'number' && Number.isFinite(a.size) ? a.size : null,
+      filename: name || null,
+    });
+    if (out.length >= 4) break;
+  }
+  return out;
+}
+
 interface ProgressRow {
   channel_id: string;
   before_id: string | null;
@@ -191,6 +234,7 @@ export class PathaBot {
   private contentFallbackTried = false;
   private commandsRegistered = false;
   private readonly clipPlayer = new VoiceClipPlayer();
+  private readonly ai: AiResponder;
 
   private botIds = new Set<string>();
   private knownMembers = new Set<string>();
@@ -203,6 +247,12 @@ export class PathaBot {
     this.time = deps.time;
     this.config = deps.config;
     this.onChange = deps.onChange;
+    this.ai = new AiResponder({
+      config: this.config.ai,
+      db: this.db,
+      time: this.time,
+      fetchImpl: deps.fetchImpl,
+    });
     this.botIds = new Set(
       all<{ id: string }>(this.db, 'SELECT id FROM members WHERE is_bot = 1').map((r) => r.id),
     );
@@ -1265,8 +1315,9 @@ export class PathaBot {
   private onMessageCreate(message: Message): void {
     if (message.guildId !== this.config.guildId) return;
     this.touch();
-    if (!message.author?.bot && !message.webhookId && message.content) {
-      void this.respondToTrigger(message);
+    if (!message.author?.bot && !message.webhookId) {
+      if (message.content) void this.respondToTrigger(message);
+      void this.respondToMention(message);
     }
     try {
       const meta = this.messageToMeta(message);
@@ -1301,6 +1352,72 @@ export class PathaBot {
       await channel.send({ content: match.response, allowedMentions: { parse: [] } });
     } catch (err) {
       log.warn('automatic trigger reply failed', { error: err });
+    }
+  }
+
+  /**
+   * Auto-reply to an @mention of this bot when the optional AI responder is enabled.
+   * Message text, replied messages, links and image attachments leave the server only
+   * for messages that pass the configured guardrails; nothing is persisted here.
+   */
+  private async respondToMention(message: Message): Promise<void> {
+    try {
+      const ai = this.config.ai;
+      if (!ai?.enabled) return;
+      if (!message || message.author?.bot || message.webhookId) return;
+      if (message.guildId !== this.config.guildId) return;
+      const content = typeof message.content === 'string' ? message.content : '';
+      if (!content) return;
+      const botId = this.client?.user?.id ?? (this.config.clientId || '');
+      if (!botId || !isBotMentioned(message, content, botId)) return;
+      const text = normalizeMentionText(content, botId);
+      if (!text) return;
+
+      const channel = message.channel as
+        | { send?: (options: { content: string; allowedMentions: { parse: never[] } }) => Promise<unknown> }
+        | null
+        | undefined;
+      if (!channel || typeof channel.send !== 'function') return;
+
+      let replied: Message | null = null;
+      const cached = (message as unknown as { referencedMessage?: Message | null }).referencedMessage;
+      if (cached) {
+        replied = cached;
+      } else if (message.reference?.messageId && typeof message.fetchReference === 'function') {
+        try {
+          replied = await message.fetchReference();
+        } catch {
+          replied = null;
+        }
+      }
+
+      const images = collectImageAttachments(message);
+      if (images.length === 0 && replied) images.push(...collectImageAttachments(replied));
+      const repliedText = replied && typeof replied.content === 'string' ? replied.content : null;
+      const repliedAuthorName = replied?.author?.username ?? null;
+      const channelId =
+        (typeof message.channelId === 'string' && message.channelId) ||
+        (typeof (message.channel as unknown as { id?: unknown }).id === 'string'
+          ? ((message.channel as unknown as { id: string }).id)
+          : '');
+
+      const result = await this.ai.respond({
+        messageId: message.id,
+        userId: message.author?.id ?? '',
+        channelId,
+        parentChannelId: channelParentId(message.channel),
+        text,
+        images,
+        repliedText,
+        repliedAuthorName,
+      });
+      if (result.ok) {
+        await channel.send({ content: result.text, allowedMentions: { parse: [] } });
+      } else if (result.notice) {
+        await channel.send({ content: result.notice, allowedMentions: { parse: [] } });
+      }
+    } catch (err) {
+      log.warn('AI mention reply failed', { error: err instanceof Error ? err.name : 'unknown' });
     }
   }
 

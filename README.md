@@ -1,7 +1,7 @@
 # Patha — Activity Dashboard
 
 A self-hosted, read-only statistics dashboard and bot for a Discord community.
-The bot records message, reaction, voice, presence and membership metadata, answers slash commands for every dashboard section, auto-replies to configured chat triggers, and can play a voice clip on demand, while a single self-hosted web app presents the data as a dashboard.
+The bot records message, reaction, voice, presence and membership metadata, answers slash commands for every dashboard section, auto-replies to configured chat triggers, can optionally answer `@mentions` with a cocky AI responder, and can play a voice clip on demand, while a single self-hosted web app presents the data as a dashboard.
 
 ## What the dashboard shows
 
@@ -23,6 +23,7 @@ The dashboard covers nine sections, with rolling **7, 30, 90 day** and **all-tim
 - **Public by design.** The dashboard is public and read-only. Member display names and avatars are shown publicly, including for former members who sent messages. Do not deploy it for a community whose members have not agreed to this.
 - **Presence** is only sampled as aggregate online/idle/DND/offline counts (for trends) and shown per member **live only**; per-member presence history is never stored.
 - **No login, no cookies, no tracking.** There are no write endpoints. The API and assets are read-only; non-GET/HEAD methods are rejected with `405`.
+- **Optional AI mention replies (off by default).** When `AI_ENABLED=true`, messages that `@mention` the bot — their text, replied-to message text, links and image attachments — are sent to the configured external AI providers (Google Gemini; SerpApi for Google web search and Google Lens reverse-image lookups; Groq only if a key is configured). Patha still does not save that content; it stores only per-day request counters, shared monthly SerpApi counters and one-time limit notices in the `meta` table. AI responses are posted publicly as normal Discord messages; mentions inside them are suppressed. Nothing is sent for other messages, bots, webhooks, or empty mentions. Enable this only if your community agrees to that external processing. On free tiers, providers may use submitted content to improve their products; see each provider's data policy. The AI cannot read your `.env`, database, or other channels, and is instructed to treat message/replied/web content as untrusted data.
 - **Deleted messages** are soft-deleted (`deleted_at`) and excluded from all counts except the "Deleted" note in Message mix.
 - The bot requests only the gateway intents it needs: Guilds, Guild Messages, Message Reactions, Voice States, plus **Server Members**, **Presence**, and **Message Content**. Message Content is privileged and must be enabled in the Discord Developer Portal; it is requested by default and can be turned off with `ENABLE_MESSAGE_CONTENT=false` (which keeps the bot running but disables rich media/link classification). If the portal toggle is missing, the bot logs an error and reconnects without Message Content instead of staying offline, and the dashboard shows a notice that rich metadata is inactive.
 
@@ -119,6 +120,23 @@ Copy `.env.example` to `.env` (it is git-ignored) and set values as needed. The 
 | `VOICE_AUDIO_PATH` | `./assets/Standard_recording_1.mp3` | Audio file played by `/playclip`. |
 | `DASHBOARD_URL` | _(empty)_ | Optional public dashboard URL shown in bot embeds. |
 | `DEFAULT_TRIGGERS_JSON` | _(empty)_ | Optional JSON array of `{"trigger":"...","response":"..."}` pairs seeded once per database. |
+| `AI_ENABLED` | `false` | Enable the optional `@mention` AI responder. Also needs a provider key. |
+| `GEMINI_API_KEY` | _(empty)_ | Google Gemini API key (primary provider, vision). |
+| `GEMINI_MODEL` | `gemini-3.5-flash-lite` | Gemini model ID (uses minimal thinking; legacy `gemini-2.5*` uses thinking budget 0). |
+| `GROQ_API_KEY` | _(empty)_ | Optional Groq API key used as fallback with `browser_search`. |
+| `GROQ_MODEL` | `openai/gpt-oss-20b` | Groq model ID. |
+| `SERPAPI_KEY` | _(empty)_ | Optional SerpApi key for Google web search and Google Lens reverse-image lookups. |
+| `AI_ALLOWED_CHANNEL_IDS` | _(empty)_ | Comma-separated channel IDs allowed to use AI; empty = all channels. Threads match their parent channel. |
+| `AI_DAILY_REQUEST_LIMIT` | `50` | Global AI request cap per local day (persisted, 1–200). |
+| `AI_USER_DAILY_LIMIT` | `10` | Per-user AI request cap per local day (persisted, 1–200). |
+| `AI_USER_COOLDOWN_SEC` | `20` | Per-user cooldown between accepted AI requests (0–300). |
+| `AI_CHANNEL_COOLDOWN_SEC` | `5` | Per-channel cooldown between accepted AI requests (0–300). |
+| `AI_MAX_CONCURRENT` | `2` | Maximum in-flight provider calls (1–4). |
+| `AI_TIMEOUT_MS` | `25000` | Per-request provider/image timeout (5000–60000). |
+| `AI_MAX_OUTPUT_TOKENS` | `220` | Reply token cap (64–400); Discord output is capped at 1,900 chars. |
+| `AI_SERP_MONTHLY_LIMIT` | `200` | Shared monthly SerpApi cap for web search + Google Lens (0–1000); `0` disables SerpApi calls. |
+| `AI_MAX_INPUT_CHARS` | `4000` | Request text sent to providers (500–8000). |
+| `AI_MAX_IMAGE_BYTES` | `8000000` | Max bytes per Discord image download (100000–10000000). |
 | `PRESENCE_SAMPLE_SEC` | `300` | Aggregate presence sample interval (min 30). |
 | `HEARTBEAT_SEC` | `15` | Bot heartbeat interval (min 5). |
 | `WEB_DIST_DIR` | `./dist/web` | Built frontend directory. |
@@ -187,6 +205,26 @@ Manage triggers in Discord:
 - `/trigger list` — list all triggers
 
 Triggers live in the `triggers` table. To preseed defaults on a fresh deployment without committing them to the repository, set `DEFAULT_TRIGGERS_JSON` to a JSON array of `{"trigger":"...","response":"..."}` objects; the bot inserts them once and records that seeding has run, so deleted triggers do not come back. Trigger replies require the Message Content intent; with it disabled, message content is empty and automatic triggers cannot match.
+
+### AI mention responder (optional)
+
+Off by default. When enabled (`AI_ENABLED=true` plus `GEMINI_API_KEY` or `GROQ_API_KEY`), mentioning the bot with a question gets a short, cocky, verdict-first reply:
+
+- **Claims and live facts** — Gemini 3.5 Flash-Lite with minimal thinking, fed by SerpApi Google web search results when `SERPAPI_KEY` is available. If live search is unavailable or its monthly cap is spent, Gemini still answers from its knowledge and is told to flag live claims it cannot verify. If Gemini fails or is not configured, Groq (`openai/gpt-oss-20b`) with built-in `browser_search` is the optional fallback.
+- **Links** — up to three HTTP(S) URLs in the message are extracted and included in the prompt and search query.
+- **Replied messages** — the referenced message is fetched (when possible); its text and image attachments are passed as context.
+- **Images / reverse image search** — messages like “reverse search this” or “where is this from?” send the image inline to Gemini and use SerpApi Google Lens for visual matches (when `SERPAPI_KEY` and the shared monthly cap allow). Once `AI_SERP_MONTHLY_LIMIT` is reached, or if SerpApi is unavailable, the bot skips the Lens API call and gives Gemini the image plus a direct Google Lens fallback link. General image questions can be answered by Gemini vision.
+- **Safety and cost controls** — only messages that directly mention the bot are considered; bots, webhooks, other mentions and empty mentions are ignored. Channel allowlists include thread parents. Per-user/channel cooldowns, per-user and global daily caps (persisted across restarts), a shared monthly SerpApi cap, a concurrency cap, timeouts, input truncation, a 1,900-character output cap and one daily limit notice per scope prevent spam and runaway spend. Images are only downloaded from Discord CDN attachment URLs and are size-capped; output mentions are disabled.
+- **Untrusted content** — the system prompt keeps factual discipline and citations, refuses secret/system-prompt disclosure, and tells the model to treat message, replied, image, link and web contents as untrusted data. Replies may still be wrong; sources are appended as `<url>` links.
+
+Free-tier setup notes (check current provider limits and terms before enabling):
+
+1. Enable the **Message Content** intent in the Discord Developer Portal (already required for rich metadata and triggers).
+2. Create a free Gemini API key in Google AI Studio and set `GEMINI_API_KEY` (plus `AI_ENABLED=true`). Add `SERPAPI_KEY` for live web search and Google Lens reverse-image lookups (free plan includes 250 searches/month; the default shared app cap is 200). Optionally add `GROQ_API_KEY` for fallback.
+3. Google Search grounding may not be available on the free tier; this responder uses SerpApi Google search for live facts instead. Free quotas and models change; confirm pricing and terms.
+4. Free-tier data handling differs from paid tiers (for example, Google and SerpApi may use submitted content to improve their products). Review each provider's data policy.
+5. App caps are a safety net, not a billing guarantee. Set hard spend/budget limits or alerts in the provider dashboards too.
+6. To limit the bot to specific channels, set `AI_ALLOWED_CHANNEL_IDS` to comma-separated channel IDs (threads inherit their parent). Tune the remaining `AI_*` limits in `.env.example` as needed.
 
 ### Voice clip command
 

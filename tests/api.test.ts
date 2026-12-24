@@ -4,7 +4,7 @@ import path from 'node:path';
 import type { FastifyInstance } from 'fastify';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { buildServer, type BotLike } from '../server/src/api.js';
-import type { AppConfig } from '../server/src/config.js';
+import { defaultAiConfig, type AppConfig } from '../server/src/config.js';
 import { openDb, run, upsertChannel, upsertMember, type DB } from '../server/src/db.js';
 import { setLogLevel } from '../server/src/log.js';
 import { flushDirty, markDirty } from '../server/src/rollups.js';
@@ -87,6 +87,7 @@ function makeConfig(webDistDir: string): AppConfig {
     voiceAudioPath: 'assets/Standard_recording_1.mp3',
     dashboardUrl: '',
     defaultTriggers: [],
+    ai: defaultAiConfig(),
     webDistDir,
   };
 }

@@ -2,6 +2,67 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { parseTriggerSeeds, type TriggerSeed } from './triggers.js';
 
+/** Optional @mention AI responder configuration (off by default). */
+export interface AiConfig {
+  enabled: boolean;
+  geminiApiKey: string;
+  geminiModel: string;
+  groqApiKey: string;
+  groqModel: string;
+  serpApiKey: string;
+  /** Empty = every channel allowed; otherwise only these channel IDs (threads match their parent). */
+  allowedChannelIds: string[];
+  /** Global persisted requests per local day. */
+  dailyRequestLimit: number;
+  /** Persisted requests per user per local day. */
+  userDailyLimit: number;
+  /** Per-user cooldown between accepted requests. */
+  userCooldownSec: number;
+  /** Per-channel cooldown between accepted requests. */
+  channelCooldownSec: number;
+  /** Maximum in-flight provider requests across the process. */
+  maxConcurrent: number;
+  /** Per-request timeout for provider/image calls. */
+  timeoutMs: number;
+  /** Cap on generated reply tokens (also bounds Discord output length). */
+  maxOutputTokens: number;
+  /** Monthly SerpApi cap shared by web search and Google Lens; 0 disables SerpApi calls. */
+  serpMonthlyLimit: number;
+  /** Truncation limit for the user's request text sent to providers. */
+  maxInputChars: number;
+  /** Maximum bytes for a single downloaded Discord image attachment. */
+  maxImageBytes: number;
+}
+
+export const DEFAULT_AI_CONFIG: AiConfig = {
+  enabled: false,
+  geminiApiKey: '',
+  geminiModel: 'gemini-3.5-flash-lite',
+  groqApiKey: '',
+  groqModel: 'openai/gpt-oss-20b',
+  serpApiKey: '',
+  allowedChannelIds: [],
+  dailyRequestLimit: 50,
+  userDailyLimit: 10,
+  userCooldownSec: 20,
+  channelCooldownSec: 5,
+  maxConcurrent: 2,
+  timeoutMs: 25000,
+  maxOutputTokens: 220,
+  serpMonthlyLimit: 200,
+  maxInputChars: 4000,
+  maxImageBytes: 8_000_000,
+};
+
+/** Build an AI config with defaults filled in (used by tests and loadConfig). */
+export function defaultAiConfig(overrides: Partial<AiConfig> = {}): AiConfig {
+  return {
+    ...DEFAULT_AI_CONFIG,
+    ...overrides,
+    allowedChannelIds: [...(overrides.allowedChannelIds ?? DEFAULT_AI_CONFIG.allowedChannelIds)],
+  };
+}
+
 export interface AppConfig {
   version: string;
   nodeEnv: string;
@@ -29,6 +90,8 @@ export interface AppConfig {
   dashboardUrl: string;
   /** Optional default triggers seeded once when the triggers table is first populated. */
   defaultTriggers: TriggerSeed[];
+  /** Optional @mention AI responder (disabled unless AI_ENABLED and a provider key are set). */
+  ai: AiConfig;
   webDistDir: string;
 }
 
@@ -58,6 +121,42 @@ function bool(v: string | undefined, fallback: boolean): boolean {
 function int(v: string | undefined, fallback: number): number {
   const n = Number.parseInt(v ?? '', 10);
   return Number.isFinite(n) ? n : fallback;
+}
+
+function clamp(n: number, min: number, max: number): number {
+  return Math.min(max, Math.max(min, n));
+}
+
+function parseChannelIds(raw: string | undefined): string[] {
+  const out: string[] = [];
+  for (const part of String(raw ?? '').split(',')) {
+    const id = part.trim();
+    if (!/^\d{1,20}$/.test(id) || out.includes(id)) continue;
+    out.push(id);
+  }
+  return out;
+}
+
+export function loadAiConfig(env: NodeJS.ProcessEnv = process.env): AiConfig {
+  return defaultAiConfig({
+    enabled: bool(env.AI_ENABLED, DEFAULT_AI_CONFIG.enabled),
+    geminiApiKey: String(env.GEMINI_API_KEY ?? '').trim(),
+    geminiModel: String(env.GEMINI_MODEL ?? '').trim() || DEFAULT_AI_CONFIG.geminiModel,
+    groqApiKey: String(env.GROQ_API_KEY ?? '').trim(),
+    groqModel: String(env.GROQ_MODEL ?? '').trim() || DEFAULT_AI_CONFIG.groqModel,
+    serpApiKey: String(env.SERPAPI_KEY ?? '').trim(),
+    allowedChannelIds: parseChannelIds(env.AI_ALLOWED_CHANNEL_IDS),
+    dailyRequestLimit: clamp(int(env.AI_DAILY_REQUEST_LIMIT, DEFAULT_AI_CONFIG.dailyRequestLimit), 1, 200),
+    userDailyLimit: clamp(int(env.AI_USER_DAILY_LIMIT, DEFAULT_AI_CONFIG.userDailyLimit), 1, 200),
+    userCooldownSec: clamp(int(env.AI_USER_COOLDOWN_SEC, DEFAULT_AI_CONFIG.userCooldownSec), 0, 300),
+    channelCooldownSec: clamp(int(env.AI_CHANNEL_COOLDOWN_SEC, DEFAULT_AI_CONFIG.channelCooldownSec), 0, 300),
+    maxConcurrent: clamp(int(env.AI_MAX_CONCURRENT, DEFAULT_AI_CONFIG.maxConcurrent), 1, 4),
+    timeoutMs: clamp(int(env.AI_TIMEOUT_MS, DEFAULT_AI_CONFIG.timeoutMs), 5000, 60000),
+    maxOutputTokens: clamp(int(env.AI_MAX_OUTPUT_TOKENS, DEFAULT_AI_CONFIG.maxOutputTokens), 64, 400),
+    serpMonthlyLimit: clamp(int(env.AI_SERP_MONTHLY_LIMIT, DEFAULT_AI_CONFIG.serpMonthlyLimit), 0, 1000),
+    maxInputChars: clamp(int(env.AI_MAX_INPUT_CHARS, DEFAULT_AI_CONFIG.maxInputChars), 500, 8000),
+    maxImageBytes: clamp(int(env.AI_MAX_IMAGE_BYTES, DEFAULT_AI_CONFIG.maxImageBytes), 100_000, 10_000_000),
+  });
 }
 
 function readVersion(): string {
@@ -99,6 +198,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     voiceAudioPath,
     dashboardUrl: (env.DASHBOARD_URL || '').trim(),
     defaultTriggers: parseTriggerSeeds(env.DEFAULT_TRIGGERS_JSON),
+    ai: loadAiConfig(env),
     webDistDir: env.WEB_DIST_DIR || path.resolve(process.cwd(), 'dist', 'web'),
   };
 }
