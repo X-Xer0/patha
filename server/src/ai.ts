@@ -44,6 +44,7 @@ export type AiFailureReason =
   | 'empty'
   | 'duplicate'
   | 'cooldown'
+  | 'minute_limit'
   | 'daily_limit'
   | 'user_daily_limit'
   | 'busy'
@@ -253,6 +254,7 @@ export class AiResponder {
   private readonly fetchImpl: typeof fetch;
 
   private readonly seen = new Set<string>();
+  private readonly requestTimes: number[] = [];
   private readonly userCooldown = new Map<string, number>();
   private readonly channelCooldown = new Map<string, number>();
   private active = 0;
@@ -297,11 +299,18 @@ export class AiResponder {
     if (counterValue(this.db, userKey) >= cfg.userDailyLimit) {
       return this.limitResult('user_daily_limit', `ai:notice:user:${day}:${input.userId}`, AI_USER_NOTICE);
     }
+    // Rolling one-minute cap keeps bursts below the provider's requests/minute quota.
+    const windowStart = now - 60_000;
+    while (this.requestTimes.length > 0 && this.requestTimes[0]! <= windowStart) this.requestTimes.shift();
+    if (this.requestTimes.length >= cfg.minuteRequestLimit) {
+      return { ok: false, reason: 'minute_limit' };
+    }
     if (this.active >= cfg.maxConcurrent) return { ok: false, reason: 'busy' };
 
     // Admit the request: reserve cooldowns/counters before any await so concurrent
     // events cannot race past the caps.
     this.active++;
+    this.requestTimes.push(now);
     this.rememberMessage(input.messageId);
     if (cfg.userCooldownSec > 0) this.userCooldown.set(input.userId, now + cfg.userCooldownSec * 1000);
     if (cfg.channelCooldownSec > 0) this.channelCooldown.set(input.channelId, now + cfg.channelCooldownSec * 1000);

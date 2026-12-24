@@ -14,6 +14,8 @@ export interface AiConfig {
   allowedChannelIds: string[];
   /** Global persisted requests per local day. */
   dailyRequestLimit: number;
+  /** Global in-memory requests admitted per rolling minute (Gemini free tier is 15 RPM). */
+  minuteRequestLimit: number;
   /** Persisted requests per user per local day. */
   userDailyLimit: number;
   /** Per-user cooldown between accepted requests. */
@@ -42,15 +44,16 @@ export const DEFAULT_AI_CONFIG: AiConfig = {
   groqModel: 'openai/gpt-oss-20b',
   serpApiKey: '',
   allowedChannelIds: [],
-  dailyRequestLimit: 50,
-  userDailyLimit: 10,
-  userCooldownSec: 20,
+  dailyRequestLimit: 400,
+  minuteRequestLimit: 15,
+  userDailyLimit: 200,
+  userCooldownSec: 5,
   channelCooldownSec: 5,
-  maxConcurrent: 2,
+  maxConcurrent: 3,
   timeoutMs: 25000,
-  maxOutputTokens: 220,
+  maxOutputTokens: 320,
   serpMonthlyLimit: 200,
-  maxInputChars: 4000,
+  maxInputChars: 6000,
   maxImageBytes: 8_000_000,
 };
 
@@ -146,7 +149,8 @@ export function loadAiConfig(env: NodeJS.ProcessEnv = process.env): AiConfig {
     groqModel: String(env.GROQ_MODEL ?? '').trim() || DEFAULT_AI_CONFIG.groqModel,
     serpApiKey: String(env.SERPAPI_KEY ?? '').trim(),
     allowedChannelIds: parseChannelIds(env.AI_ALLOWED_CHANNEL_IDS),
-    dailyRequestLimit: clamp(int(env.AI_DAILY_REQUEST_LIMIT, DEFAULT_AI_CONFIG.dailyRequestLimit), 1, 200),
+    dailyRequestLimit: clamp(int(env.AI_DAILY_REQUEST_LIMIT, DEFAULT_AI_CONFIG.dailyRequestLimit), 1, 400),
+    minuteRequestLimit: clamp(int(env.AI_MINUTE_REQUEST_LIMIT, DEFAULT_AI_CONFIG.minuteRequestLimit), 1, 60),
     userDailyLimit: clamp(int(env.AI_USER_DAILY_LIMIT, DEFAULT_AI_CONFIG.userDailyLimit), 1, 200),
     userCooldownSec: clamp(int(env.AI_USER_COOLDOWN_SEC, DEFAULT_AI_CONFIG.userCooldownSec), 0, 300),
     channelCooldownSec: clamp(int(env.AI_CHANNEL_COOLDOWN_SEC, DEFAULT_AI_CONFIG.channelCooldownSec), 0, 300),

@@ -105,7 +105,7 @@ function input(overrides: Partial<AiInput> = {}): AiInput {
 }
 
 describe('AI configuration', () => {
-  it('defaults AI off and uses the free Gemini Flash-Lite model with conservative caps', () => {
+  it('defaults AI off with limits aligned to the Gemini free tier and headroom below 500 RPD', () => {
     const cfg = loadConfig({});
     expect(cfg.ai).toMatchObject({
       enabled: false,
@@ -115,14 +115,16 @@ describe('AI configuration', () => {
       groqModel: 'openai/gpt-oss-20b',
       serpApiKey: '',
       allowedChannelIds: [],
-      dailyRequestLimit: 50,
-      userDailyLimit: 10,
-      userCooldownSec: 20,
+      dailyRequestLimit: 400,
+      minuteRequestLimit: 15,
+      userDailyLimit: 200,
+      userCooldownSec: 5,
       channelCooldownSec: 5,
-      maxConcurrent: 2,
+      maxConcurrent: 3,
       timeoutMs: 25000,
-      maxOutputTokens: 220,
+      maxOutputTokens: 320,
       serpMonthlyLimit: 200,
+      maxInputChars: 6000,
     });
   });
 
@@ -136,12 +138,14 @@ describe('AI configuration', () => {
       SERPAPI_KEY: ' serp-key ',
       AI_ALLOWED_CHANNEL_IDS: '111111, 222222, 111111, nope, 333333',
       AI_DAILY_REQUEST_LIMIT: '9999',
+      AI_MINUTE_REQUEST_LIMIT: '999',
       AI_USER_DAILY_LIMIT: '0',
       AI_USER_COOLDOWN_SEC: '2',
       AI_CHANNEL_COOLDOWN_SEC: '-5',
       AI_MAX_CONCURRENT: '99',
       AI_TIMEOUT_MS: '100',
       AI_MAX_OUTPUT_TOKENS: '9999',
+      AI_MAX_INPUT_CHARS: '99999',
       AI_SERP_MONTHLY_LIMIT: '-2',
     });
     expect(cfg.ai).toMatchObject({
@@ -152,13 +156,15 @@ describe('AI configuration', () => {
       groqModel: 'openai/gpt-oss-120b',
       serpApiKey: 'serp-key',
       allowedChannelIds: ['111111', '222222', '333333'],
-      dailyRequestLimit: 200,
+      dailyRequestLimit: 400,
+      minuteRequestLimit: 60,
       userDailyLimit: 1,
       userCooldownSec: 2,
       channelCooldownSec: 0,
       maxConcurrent: 4,
       timeoutMs: 5000,
       maxOutputTokens: 400,
+      maxInputChars: 8000,
       serpMonthlyLimit: 0,
     });
   });
@@ -267,7 +273,7 @@ describe('Gemini responder', () => {
     expect(gemini.body?.system_instruction).toBeTruthy();
     expect(gemini.body?.tools).toBeUndefined();
     expect(gemini.body?.generationConfig).toMatchObject({
-      maxOutputTokens: 220,
+      maxOutputTokens: 320,
       thinkingConfig: { thinkingLevel: 'minimal' },
     });
     const userText = JSON.stringify(gemini.body?.contents);
@@ -350,7 +356,7 @@ describe('Gemini responder', () => {
       tool_choice: 'required',
       reasoning_effort: 'low',
       tools: [{ type: 'browser_search' }],
-      max_completion_tokens: 220,
+      max_completion_tokens: 320,
     });
     const messages = groq.body?.messages as Array<{ role: string; content: string }>;
     expect(messages[0]).toMatchObject({ role: 'system', content: AI_SYSTEM_PROMPT });
@@ -419,6 +425,26 @@ describe('AI rate limits and spend protection', () => {
     expect(overCapAgain).toMatchObject({ ok: false, reason: 'daily_limit' });
     if (!overCapAgain.ok) expect(overCapAgain.notice).toBeUndefined();
     expect(calls).toHaveLength(2);
+  });
+
+  it('caps provider requests per rolling minute', async () => {
+    const cfg = activeConfig({ minuteRequestLimit: 2 });
+    const { fn, calls } = mockFetch(() => geminiResponse('Fine.'));
+    const responder = makeResponder(cfg, fn);
+    expect(
+      (await responder.respond(input({ messageId: 'm1', userId: 'u1', channelId: 'c1' }), NOW)).ok,
+    ).toBe(true);
+    expect(
+      (await responder.respond(input({ messageId: 'm2', userId: 'u2', channelId: 'c2' }), NOW + 1000)).ok,
+    ).toBe(true);
+    expect(
+      await responder.respond(input({ messageId: 'm3', userId: 'u3', channelId: 'c3' }), NOW + 2000),
+    ).toMatchObject({ ok: false, reason: 'minute_limit' });
+    expect(calls).toHaveLength(2);
+    expect(
+      (await responder.respond(input({ messageId: 'm4', userId: 'u4', channelId: 'c4' }), NOW + 60_000)).ok,
+    ).toBe(true);
+    expect(calls).toHaveLength(3);
   });
 
   it('enforces the per-user daily cap', async () => {

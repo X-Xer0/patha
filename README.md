@@ -127,15 +127,16 @@ Copy `.env.example` to `.env` (it is git-ignored) and set values as needed. The 
 | `GROQ_MODEL` | `openai/gpt-oss-20b` | Groq model ID. |
 | `SERPAPI_KEY` | _(empty)_ | Optional SerpApi key for Google web search and Google Lens reverse-image lookups. |
 | `AI_ALLOWED_CHANNEL_IDS` | _(empty)_ | Comma-separated channel IDs allowed to use AI; empty = all channels. Threads match their parent channel. |
-| `AI_DAILY_REQUEST_LIMIT` | `50` | Global AI request cap per local day (persisted, 1–200). |
-| `AI_USER_DAILY_LIMIT` | `10` | Per-user AI request cap per local day (persisted, 1–200). |
-| `AI_USER_COOLDOWN_SEC` | `20` | Per-user cooldown between accepted AI requests (0–300). |
+| `AI_DAILY_REQUEST_LIMIT` | `400` | Global AI request cap per local day (persisted, 1–400; leaves 100-request headroom under Gemini’s 500 RPD free tier). |
+| `AI_MINUTE_REQUEST_LIMIT` | `15` | Global AI request cap per rolling minute (in-memory, 1–60; matches Gemini’s 15 RPM free tier). |
+| `AI_USER_DAILY_LIMIT` | `200` | Per-user AI request cap per local day (persisted, 1–200). |
+| `AI_USER_COOLDOWN_SEC` | `5` | Per-user cooldown between accepted AI requests (0–300). |
 | `AI_CHANNEL_COOLDOWN_SEC` | `5` | Per-channel cooldown between accepted AI requests (0–300). |
-| `AI_MAX_CONCURRENT` | `2` | Maximum in-flight provider calls (1–4). |
+| `AI_MAX_CONCURRENT` | `3` | Maximum in-flight provider calls (1–4). |
 | `AI_TIMEOUT_MS` | `25000` | Per-request provider/image timeout (5000–60000). |
-| `AI_MAX_OUTPUT_TOKENS` | `220` | Reply token cap (64–400); Discord output is capped at 1,900 chars. |
+| `AI_MAX_OUTPUT_TOKENS` | `320` | Reply token cap (64–400); Discord output is capped at 1,900 chars. |
 | `AI_SERP_MONTHLY_LIMIT` | `200` | Shared monthly SerpApi cap for web search + Google Lens (0–1000); `0` disables SerpApi calls. |
-| `AI_MAX_INPUT_CHARS` | `4000` | Request text sent to providers (500–8000). |
+| `AI_MAX_INPUT_CHARS` | `6000` | Request text sent to providers (500–8000). |
 | `AI_MAX_IMAGE_BYTES` | `8000000` | Max bytes per Discord image download (100000–10000000). |
 | `PRESENCE_SAMPLE_SEC` | `300` | Aggregate presence sample interval (min 30). |
 | `HEARTBEAT_SEC` | `15` | Bot heartbeat interval (min 5). |
@@ -215,7 +216,7 @@ Off by default. When enabled (`AI_ENABLED=true` plus `GEMINI_API_KEY` or `GROQ_A
 - **Links** — up to three HTTP(S) URLs in the message are extracted and included in the prompt and, for fact-checks, the search query.
 - **Replied messages** — the referenced message is fetched (when possible); its text and image attachments are passed as context.
 - **Images / reverse image search** — messages like “reverse search this” or “where is this from?” send the image inline to Gemini and use SerpApi Google Lens for visual matches (when `SERPAPI_KEY` and the shared monthly cap allow). Once `AI_SERP_MONTHLY_LIMIT` is reached, or if SerpApi is unavailable, the bot skips the Lens API call and gives Gemini the image plus a direct Google Lens fallback link. General image questions can be answered by Gemini vision.
-- **Safety and cost controls** — only messages that directly mention the bot are considered; bots, webhooks, other mentions and empty mentions are ignored. Channel allowlists include thread parents. Per-user/channel cooldowns, per-user and global daily caps (persisted across restarts), a shared monthly SerpApi cap, a concurrency cap, timeouts, input truncation, a 1,900-character output cap and one daily limit notice per scope prevent spam and runaway spend. Images are only downloaded from Discord CDN attachment URLs and are size-capped; output mentions are disabled.
+- **Safety and cost controls** — only messages that directly mention the bot are considered; bots, webhooks, other mentions and empty mentions are ignored. Channel allowlists include thread parents. Per-user/channel cooldowns, a rolling per-minute cap (15/min by default, matching Gemini’s free-tier RPM), per-user and global daily caps (persisted across restarts; 400 global / 200 per user by default, leaving headroom under Gemini’s 500 RPD), a shared monthly SerpApi cap, a concurrency cap (3 by default), timeouts, input truncation (6,000 chars), a 1,900-character output cap and one daily limit notice per scope prevent spam and runaway spend. Images are only downloaded from Discord CDN attachment URLs and are size-capped; output mentions are disabled.
 - **Untrusted content** — the system prompt keeps factual discipline and citations in fact-checks, refuses secret/system-prompt disclosure, and tells the model to treat message, replied, image, link and web contents as untrusted data. Replies may still be wrong; sources are appended as `<url>` links only for explicit fact-checks and reverse-image lookups.
 
 Free-tier setup notes (check current provider limits and terms before enabling):
