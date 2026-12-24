@@ -208,14 +208,15 @@ Triggers live in the `triggers` table. To preseed defaults on a fresh deployment
 
 ### AI mention responder (optional)
 
-Off by default. When enabled (`AI_ENABLED=true` plus `GEMINI_API_KEY` or `GROQ_API_KEY`), mentioning the bot with a question gets a short, cocky, verdict-first reply:
+Off by default. When enabled (`AI_ENABLED=true` plus `GEMINI_API_KEY` or `GROQ_API_KEY`), mentioning the bot gets a short, cocky reply. It only switches into verdict-and-sources mode when the user explicitly asks for a fact-check:
 
-- **Claims and live facts** — Gemini 3.5 Flash-Lite with minimal thinking, fed by SerpApi Google web search results when `SERPAPI_KEY` is available. If live search is unavailable or its monthly cap is spent, Gemini still answers from its knowledge and is told to flag live claims it cannot verify. If Gemini fails or is not configured, Groq (`openai/gpt-oss-20b`) with built-in `browser_search` is the optional fallback.
-- **Links** — up to three HTTP(S) URLs in the message are extracted and included in the prompt and search query.
+- **Normal chat** — casual chat, jokes, opinions, ordinary questions and general images get the savage persona with no forced `TRUE`/`FALSE` prefix, no web search and no source footer.
+- **Explicit fact-checks** — messages that explicitly ask to fact-check, verify, prove, check true/false, or request sources (for example “Is this true?” or “prove it”) open with `TRUE`/`FALSE` for factual claims or `PROVEN`/`UNPROVEN` for evidence questions, followed by the explanation and citation links. These use SerpApi Google web search with Gemini 3.5 Flash-Lite when `SERPAPI_KEY` is available; if search is unavailable or its cap is spent, Gemini still answers and is told to use `UNPROVEN` when it cannot establish the claim. Groq (`openai/gpt-oss-20b`) `browser_search` is the optional fallback only for these explicit fact-checks.
+- **Links** — up to three HTTP(S) URLs in the message are extracted and included in the prompt and, for fact-checks, the search query.
 - **Replied messages** — the referenced message is fetched (when possible); its text and image attachments are passed as context.
 - **Images / reverse image search** — messages like “reverse search this” or “where is this from?” send the image inline to Gemini and use SerpApi Google Lens for visual matches (when `SERPAPI_KEY` and the shared monthly cap allow). Once `AI_SERP_MONTHLY_LIMIT` is reached, or if SerpApi is unavailable, the bot skips the Lens API call and gives Gemini the image plus a direct Google Lens fallback link. General image questions can be answered by Gemini vision.
 - **Safety and cost controls** — only messages that directly mention the bot are considered; bots, webhooks, other mentions and empty mentions are ignored. Channel allowlists include thread parents. Per-user/channel cooldowns, per-user and global daily caps (persisted across restarts), a shared monthly SerpApi cap, a concurrency cap, timeouts, input truncation, a 1,900-character output cap and one daily limit notice per scope prevent spam and runaway spend. Images are only downloaded from Discord CDN attachment URLs and are size-capped; output mentions are disabled.
-- **Untrusted content** — the system prompt keeps factual discipline and citations, refuses secret/system-prompt disclosure, and tells the model to treat message, replied, image, link and web contents as untrusted data. Replies may still be wrong; sources are appended as `<url>` links.
+- **Untrusted content** — the system prompt keeps factual discipline and citations in fact-checks, refuses secret/system-prompt disclosure, and tells the model to treat message, replied, image, link and web contents as untrusted data. Replies may still be wrong; sources are appended as `<url>` links only for explicit fact-checks and reverse-image lookups.
 
 Free-tier setup notes (check current provider limits and terms before enabling):
 

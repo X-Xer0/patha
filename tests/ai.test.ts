@@ -5,6 +5,7 @@ import {
   extractHttpUrls,
   isAllowedDiscordAttachmentUrl,
   normalizeMentionText,
+  wantsFactCheck,
   wantsReverseImage,
   type AiInput,
 } from '../server/src/ai.js';
@@ -200,6 +201,20 @@ describe('mention and URL helpers', () => {
     expect(wantsReverseImage('Is this true?')).toBe(false);
     expect(wantsReverseImage('source?')).toBe(true);
   });
+
+  it('detects explicit fact-checks and leaves normal conversation alone', () => {
+    expect(wantsFactCheck('Is this true?')).toBe(true);
+    expect(wantsFactCheck('fact-check this claim: the moon is cheese')).toBe(true);
+    expect(wantsFactCheck('true or false: the earth is flat')).toBe(true);
+    expect(wantsFactCheck('Can you verify this?')).toBe(true);
+    expect(wantsFactCheck('prove it')).toBe(true);
+    expect(wantsFactCheck('source?')).toBe(true);
+    expect(wantsFactCheck('what is the capital of France?')).toBe(false);
+    expect(wantsFactCheck('roast my music taste')).toBe(false);
+    expect(wantsFactCheck('where is this from?')).toBe(false);
+    expect(wantsFactCheck('tell me a joke')).toBe(false);
+    expect(wantsFactCheck('')).toBe(false);
+  });
 });
 
 describe('Gemini responder', () => {
@@ -228,7 +243,7 @@ describe('Gemini responder', () => {
     expect(result.ok).toBe(true);
     if (result.ok) {
       expect(result.provider).toBe('gemini');
-      expect(result.intent).toBe('general');
+      expect(result.intent).toBe('fact_check');
       expect(result.text).toContain('FALSE. That headline is pure bait.');
       expect(result.text.match(/source\.example\/report/g)).toHaveLength(1);
       expect(result.text).toContain('<https://source.example/report>');
@@ -260,6 +275,39 @@ describe('Gemini responder', () => {
     expect(userText).toContain('https://claim.example/story');
     expect(userText).toContain('https://source.example/report');
     expect(userText).toContain('Report says the claim is false.');
+    expect(userText).toContain('TRUE, FALSE, PROVEN, or UNPROVEN');
+    expect(JSON.stringify(gemini.body?.system_instruction)).toContain('Do NOT start with a verdict token');
+  });
+
+  it('keeps normal chat savage: no web search, no verdict prompt, and no sources', async () => {
+    const { fn, calls } = mockFetch((url) => {
+      if (url.startsWith('https://serpapi.com/search')) {
+        throw new Error('normal chat must not call SerpApi');
+      }
+      if (url.includes('generativelanguage.googleapis.com')) {
+        return geminiResponse('FALSE. Your playlist is a war crime. Respectfully.');
+      }
+      throw new Error(`unexpected fetch ${url}`);
+    });
+    const cfg = activeConfig({ serpApiKey: 'serp-key', serpMonthlyLimit: 10 });
+    const result = await makeResponder(cfg, fn).respond(
+      input({ text: 'roast my music taste' }),
+      NOW,
+    );
+
+    expect(result.ok).toBe(true);
+    if (result.ok) {
+      expect(result.intent).toBe('general');
+      expect(result.citations).toEqual([]);
+      expect(result.text).toBe('Your playlist is a war crime. Respectfully.');
+      expect(result.text).not.toContain('Sources:');
+    }
+    expect(calls).toHaveLength(1);
+    expect(calls[0]!.url).toContain('generativelanguage.googleapis.com');
+    const prompt = JSON.stringify(calls[0]!.body?.contents);
+    expect(prompt).toContain('roast my music taste');
+    expect(prompt).toContain('normal conversation');
+    expect(prompt).not.toContain('No live web search results');
   });
 
   it('answers with Gemini alone and tells the model when live search is unavailable', async () => {
