@@ -143,6 +143,9 @@ const triggerCommand = new SlashCommandBuilder()
 const playclipCommand = new SlashCommandBuilder()
   .setName('playclip')
   .setDescription('Join your voice channel, play the Patha clip, then leave');
+const resetCommand = new SlashCommandBuilder()
+  .setName('reset')
+  .setDescription('Forget your recent AI conversation context in this channel');
 const helpCommand = new SlashCommandBuilder().setName('help').setDescription('List Patha bot commands');
 
 export const COMMANDS: (
@@ -162,6 +165,7 @@ export const COMMANDS: (
   statusCommand,
   triggerCommand,
   playclipCommand,
+  resetCommand,
   helpCommand,
 ];
 
@@ -176,6 +180,7 @@ export interface CommandContext {
   getLiveInfo(now?: number): LiveInfo;
   getBotInfo(): BotInfo;
   playClip(interaction: ChatInputCommandInteraction): Promise<void>;
+  resetAiContext(interaction: ChatInputCommandInteraction): Promise<void>;
 }
 
 // ---------------------------------------------------------------------------
@@ -641,6 +646,7 @@ export function helpEmbed(dashboardUrl = ''): EmbedBuilder {
         '`/trigger remove <trigger>` — delete a trigger (Manage Server permission)',
         '`/trigger list` — list automatic triggers',
         '`/playclip` — join your voice channel, play the configured clip, then leave',
+        '`/reset` — forget your recent AI conversation context in this channel',
         '',
         'Automatic triggers reply whenever someone sends the exact phrase anywhere in the server (case-insensitive, extra spaces ignored, trailing `?` optional).',
       ].join('\n'),
@@ -807,6 +813,9 @@ export async function handleChatCommand(
       return;
     case 'playclip':
       await ctx.playClip(interaction);
+      return;
+    case 'reset':
+      await ctx.resetAiContext(interaction);
       return;
     case 'help':
       await interaction.reply({ embeds: [helpEmbed(ctx.config.dashboardUrl)], allowedMentions: { parse: [] } });

@@ -347,6 +347,87 @@ describe('AI mention responder', () => {
     expect(JSON.stringify(gemini.body)).not.toContain('google_search');
   });
 
+  it('remembers a user exchange and includes it only when the context check flags a follow-up', async () => {
+    const sent: Array<Record<string, unknown>> = [];
+    const calls: Array<{ url: string; body: Record<string, unknown> | null }> = [];
+    const fetchImpl = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+      const body = typeof init?.body === 'string' ? (JSON.parse(init.body) as Record<string, unknown>) : null;
+      calls.push({ url, body });
+      if (!url.includes('generativelanguage.googleapis.com')) throw new Error(`unexpected fetch ${url}`);
+      const serialized = JSON.stringify(body ?? {});
+      if (serialized.includes('routing classifier')) {
+        // The classifier sees earlier turns too, so key off the current message text.
+        return geminiReply(serialized.includes('what is 2 + 2') ? '{"use_context":false}' : '{"use_context":true}');
+      }
+      if (serialized.includes('Earlier conversation with this user')) return geminiReply('Follow-up answer.');
+      if (serialized.includes('what is 2 + 2')) return geminiReply('Four.');
+      return geminiReply('Mangoes are tropical fruit.');
+    }) as unknown as typeof fetch;
+    const { bot } = setup(aiOverrides(), fetchImpl);
+    const base = { channelId: 'ctx1', author: { id: 'u1', bot: false, username: 'alice' } };
+
+    onMessageCreate(
+      bot,
+      fakeMessage(sent, { ...base, id: 'ctx-m1', content: `<@${BOT_ID}> tell me about mangoes` }),
+    );
+    await vi.waitFor(() => expect(sent).toHaveLength(1));
+    expect(String(sent[0]!.content)).toContain('Mangoes are tropical fruit.');
+    expect(calls).toHaveLength(1);
+
+    // Follow-up in the same channel by the same user: classifier says yes, so history is sent.
+    onMessageCreate(bot, fakeMessage(sent, { ...base, id: 'ctx-m2', content: `<@${BOT_ID}> why is that?` }));
+    await vi.waitFor(() => expect(sent).toHaveLength(2));
+    expect(String(sent[1]!.content)).toContain('Follow-up answer.');
+    expect(calls).toHaveLength(3);
+    expect(JSON.stringify(calls[1]!.body)).toContain('routing classifier');
+    const followUpPrompt = JSON.stringify(calls[2]!.body);
+    expect(followUpPrompt).toContain('Earlier conversation with this user');
+    expect(followUpPrompt).toContain('tell me about mangoes');
+    expect(followUpPrompt).toContain('Mangoes are tropical fruit.');
+    expect(followUpPrompt).toContain('why is that?');
+
+    // Fresh question: classifier says no, so the main prompt must not contain the old exchange.
+    onMessageCreate(bot, fakeMessage(sent, { ...base, id: 'ctx-m3', content: `<@${BOT_ID}> what is 2 + 2?` }));
+    await vi.waitFor(() => expect(sent).toHaveLength(3));
+    expect(String(sent[2]!.content)).toContain('Four.');
+    expect(calls).toHaveLength(5);
+    expect(JSON.stringify(calls[3]!.body)).toContain('routing classifier');
+    const freshPrompt = JSON.stringify(calls[4]!.body);
+    expect(freshPrompt).not.toContain('Earlier conversation with this user');
+    expect(freshPrompt).not.toContain('Mangoes are tropical fruit.');
+  });
+
+  it('clears remembered context on an explicit forget mention without calling providers', async () => {
+    const sent: Array<Record<string, unknown>> = [];
+    const providerUrls: string[] = [];
+    const fetchImpl = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+      providerUrls.push(url);
+      const body = typeof init?.body === 'string' ? (JSON.parse(init.body) as Record<string, unknown>) : null;
+      const serialized = JSON.stringify(body ?? {});
+      if (serialized.includes('routing classifier')) return geminiReply('{"use_context":true}');
+      return geminiReply(serialized.includes('Earlier conversation') ? 'Context answer.' : 'Fresh answer after reset.');
+    }) as unknown as typeof fetch;
+    const { bot } = setup(aiOverrides(), fetchImpl);
+    const base = { channelId: 'ctx2', author: { id: 'u2', bot: false, username: 'bob' } };
+
+    onMessageCreate(bot, fakeMessage(sent, { ...base, id: 'f-m1', content: `<@${BOT_ID}> remember the word pineapple` }));
+    await vi.waitFor(() => expect(sent).toHaveLength(1));
+    expect(providerUrls).toHaveLength(1);
+
+    onMessageCreate(bot, fakeMessage(sent, { ...base, id: 'f-m2', content: `<@${BOT_ID}> forget` }));
+    await vi.waitFor(() => expect(sent).toHaveLength(2));
+    expect(String(sent[1]!.content)).toBe('Context cleared. Fresh start.');
+    expect(providerUrls).toHaveLength(1);
+
+    // With memory cleared, the next mention skips the context check and gets no history.
+    onMessageCreate(bot, fakeMessage(sent, { ...base, id: 'f-m3', content: `<@${BOT_ID}> what was the word?` }));
+    await vi.waitFor(() => expect(sent).toHaveLength(3));
+    expect(String(sent[2]!.content)).toContain('Fresh answer after reset.');
+    expect(providerUrls).toHaveLength(2);
+  });
+
   it('ignores empty mentions, other users mentions, bots and non-mentions', async () => {
     const sent: Array<Record<string, unknown>> = [];
     const fetchImpl = vi.fn(async () => {

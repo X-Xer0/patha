@@ -14,7 +14,10 @@ export interface AiConfig {
   allowedChannelIds: string[];
   /** Global persisted requests per local day. */
   dailyRequestLimit: number;
-  /** Global in-memory requests admitted per rolling minute (Gemini free tier is 15 RPM). */
+  /**
+   * Global in-memory provider calls admitted per rolling minute (Gemini free tier is 15 RPM).
+   * A mention with remembered context spends one call on the context check plus one on the reply.
+   */
   minuteRequestLimit: number;
   /** Persisted requests per user per local day. */
   userDailyLimit: number;
@@ -34,6 +37,12 @@ export interface AiConfig {
   maxInputChars: number;
   /** Maximum bytes for a single downloaded Discord image attachment. */
   maxImageBytes: number;
+  /** Remembered messages per user + channel (user mentions + bot replies combined); 0 disables context. */
+  contextMessages: number;
+  /** How long remembered messages stay usable, in minutes. */
+  contextTtlMin: number;
+  /** Total character budget for the remembered context sent with a request. */
+  contextMaxChars: number;
 }
 
 export const DEFAULT_AI_CONFIG: AiConfig = {
@@ -55,6 +64,9 @@ export const DEFAULT_AI_CONFIG: AiConfig = {
   serpMonthlyLimit: 200,
   maxInputChars: 6000,
   maxImageBytes: 8_000_000,
+  contextMessages: 10,
+  contextTtlMin: 15,
+  contextMaxChars: 8000,
 };
 
 /** Build an AI config with defaults filled in (used by tests and loadConfig). */
@@ -160,6 +172,9 @@ export function loadAiConfig(env: NodeJS.ProcessEnv = process.env): AiConfig {
     serpMonthlyLimit: clamp(int(env.AI_SERP_MONTHLY_LIMIT, DEFAULT_AI_CONFIG.serpMonthlyLimit), 0, 1000),
     maxInputChars: clamp(int(env.AI_MAX_INPUT_CHARS, DEFAULT_AI_CONFIG.maxInputChars), 500, 8000),
     maxImageBytes: clamp(int(env.AI_MAX_IMAGE_BYTES, DEFAULT_AI_CONFIG.maxImageBytes), 100_000, 10_000_000),
+    contextMessages: clamp(int(env.AI_CONTEXT_MESSAGES, DEFAULT_AI_CONFIG.contextMessages), 0, 40),
+    contextTtlMin: clamp(int(env.AI_CONTEXT_TTL_MIN, DEFAULT_AI_CONFIG.contextTtlMin), 1, 1440),
+    contextMaxChars: clamp(int(env.AI_CONTEXT_MAX_CHARS, DEFAULT_AI_CONFIG.contextMaxChars), 1000, 40_000),
   });
 }
 

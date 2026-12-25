@@ -23,6 +23,11 @@ import {
   type VoiceState,
 } from 'discord.js';
 import { AiResponder, normalizeMentionText, type AiImageInput } from './ai.js';
+import {
+  AI_CONTEXT_CLEARED_TEXT,
+  AiContextStore,
+  isForgetCommand,
+} from './ai-context.js';
 import { classifyMessageMedia, messageBucket, emojiKey, type EmbedLike } from './classify.js';
 import {
   commandData,
@@ -235,6 +240,7 @@ export class PathaBot {
   private commandsRegistered = false;
   private readonly clipPlayer = new VoiceClipPlayer();
   private readonly ai: AiResponder;
+  private readonly aiContext: AiContextStore;
 
   private botIds = new Set<string>();
   private knownMembers = new Set<string>();
@@ -252,6 +258,10 @@ export class PathaBot {
       db: this.db,
       time: this.time,
       fetchImpl: deps.fetchImpl,
+    });
+    this.aiContext = new AiContextStore({
+      maxMessages: this.config.ai.contextMessages,
+      ttlMs: this.config.ai.contextTtlMin * 60_000,
     });
     this.botIds = new Set(
       all<{ id: string }>(this.db, 'SELECT id FROM members WHERE is_bot = 1').map((r) => r.id),
@@ -721,6 +731,7 @@ export class PathaBot {
       getLiveInfo: (now?: number) => this.getLiveInfo(now),
       getBotInfo: () => this.getBotInfo(),
       playClip: (i) => this.playClipCommand(i),
+      resetAiContext: (i) => this.resetAiContextCommand(i),
     };
     try {
       await handleChatCommand(interaction, ctx);
@@ -739,6 +750,21 @@ export class PathaBot {
         /* ignore */
       }
     }
+  }
+
+  private aiChannelAllowed(channelId: string, parentChannelId: string | null): boolean {
+    const allowed = this.config.ai.allowedChannelIds;
+    if (allowed.length === 0) return true;
+    return allowed.includes(channelId) || (Boolean(parentChannelId) && allowed.includes(String(parentChannelId)));
+  }
+
+  private async resetAiContextCommand(interaction: ChatInputCommandInteraction): Promise<void> {
+    this.aiContext.clear(interaction.channelId ?? '', interaction.user.id);
+    await interaction.reply({
+      content: AI_CONTEXT_CLEARED_TEXT,
+      flags: MessageFlags.Ephemeral,
+      allowedMentions: { parse: [] },
+    });
   }
 
   private async playClipCommand(interaction: ChatInputCommandInteraction): Promise<void> {
@@ -1379,6 +1405,21 @@ export class PathaBot {
         | undefined;
       if (!channel || typeof channel.send !== 'function') return;
 
+      const userId = message.author?.id ?? '';
+      const channelId =
+        (typeof message.channelId === 'string' && message.channelId) ||
+        (typeof (message.channel as unknown as { id?: unknown }).id === 'string'
+          ? ((message.channel as unknown as { id: string }).id)
+          : '');
+      const parentChannelId = channelParentId(message.channel);
+      if (!this.aiChannelAllowed(channelId, parentChannelId)) return;
+
+      if (isForgetCommand(text)) {
+        this.aiContext.clear(channelId, userId);
+        await channel.send({ content: AI_CONTEXT_CLEARED_TEXT, allowedMentions: { parse: [] } });
+        return;
+      }
+
       let replied: Message | null = null;
       const cached = (message as unknown as { referencedMessage?: Message | null }).referencedMessage;
       if (cached) {
@@ -1395,24 +1436,24 @@ export class PathaBot {
       if (images.length === 0 && replied) images.push(...collectImageAttachments(replied));
       const repliedText = replied && typeof replied.content === 'string' ? replied.content : null;
       const repliedAuthorName = replied?.author?.username ?? null;
-      const channelId =
-        (typeof message.channelId === 'string' && message.channelId) ||
-        (typeof (message.channel as unknown as { id?: unknown }).id === 'string'
-          ? ((message.channel as unknown as { id: string }).id)
-          : '');
+      const history = this.aiContext
+        .get(channelId, userId, Date.now())
+        .map((m) => ({ role: m.role, text: m.text }));
 
       const result = await this.ai.respond({
         messageId: message.id,
-        userId: message.author?.id ?? '',
+        userId,
         channelId,
-        parentChannelId: channelParentId(message.channel),
+        parentChannelId,
         text,
         images,
         repliedText,
         repliedAuthorName,
+        history,
       });
       if (result.ok) {
         await channel.send({ content: result.text, allowedMentions: { parse: [] } });
+        this.aiContext.appendExchange(channelId, userId, text, result.text, Date.now());
       } else if (result.notice) {
         await channel.send({ content: result.notice, allowedMentions: { parse: [] } });
       }

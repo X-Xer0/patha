@@ -5,6 +5,7 @@ import {
   channelsEmbed,
   commandData,
   fmt,
+  handleChatCommand,
   hm,
   liveEmbed,
   membersEmbed,
@@ -85,6 +86,7 @@ function setupCtx(): CommandContext {
     getLiveInfo: () => live,
     getBotInfo: () => botInfo,
     playClip: async () => {},
+    resetAiContext: async () => {},
   };
 }
 
@@ -114,11 +116,24 @@ describe('slash command metadata', () => {
       'status',
       'trigger',
       'playclip',
+      'reset',
       'help',
     ]);
-    expect(COMMANDS).toHaveLength(13);
+    expect(COMMANDS).toHaveLength(14);
     const trigger = commandData().find((c) => c.name === 'trigger');
     expect(trigger?.options?.map((o) => o.name)).toEqual(['add', 'remove', 'list']);
+  });
+});
+
+describe('slash command handlers', () => {
+  it('routes /reset to the AI context reset handler', async () => {
+    const ctx = setupCtx();
+    let calls = 0;
+    ctx.resetAiContext = async () => {
+      calls++;
+    };
+    await handleChatCommand({ commandName: 'reset' } as never, ctx);
+    expect(calls).toBe(1);
   });
 });
 

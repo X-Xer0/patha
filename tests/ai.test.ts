@@ -5,9 +5,12 @@ import {
   extractHttpUrls,
   isAllowedDiscordAttachmentUrl,
   normalizeMentionText,
+  parseContextDecision,
+  selectHistory,
   wantsFactCheck,
   wantsReverseImage,
   type AiInput,
+  type AiHistoryMessage,
 } from '../server/src/ai.js';
 import { defaultAiConfig, loadConfig, type AiConfig } from '../server/src/config.js';
 import { openDb, type DB } from '../server/src/db.js';
@@ -125,6 +128,9 @@ describe('AI configuration', () => {
       maxOutputTokens: 320,
       serpMonthlyLimit: 200,
       maxInputChars: 6000,
+      contextMessages: 10,
+      contextTtlMin: 15,
+      contextMaxChars: 8000,
     });
   });
 
@@ -147,6 +153,9 @@ describe('AI configuration', () => {
       AI_MAX_OUTPUT_TOKENS: '9999',
       AI_MAX_INPUT_CHARS: '99999',
       AI_SERP_MONTHLY_LIMIT: '-2',
+      AI_CONTEXT_MESSAGES: '999',
+      AI_CONTEXT_TTL_MIN: '0',
+      AI_CONTEXT_MAX_CHARS: '999999',
     });
     expect(cfg.ai).toMatchObject({
       enabled: true,
@@ -166,6 +175,9 @@ describe('AI configuration', () => {
       maxOutputTokens: 400,
       maxInputChars: 8000,
       serpMonthlyLimit: 0,
+      contextMessages: 40,
+      contextTtlMin: 1,
+      contextMaxChars: 40_000,
     });
   });
 });
@@ -655,6 +667,141 @@ describe('reverse image search', () => {
     const secondPrompt = JSON.stringify(geminiCalls[1]!.body?.contents);
     expect(secondPrompt).toContain('lens.google.com/uploadbyurl');
     expect(secondPrompt).not.toContain('Google Lens visual matches');
+  });
+});
+
+describe('AI conversation context', () => {
+  const history: AiHistoryMessage[] = [
+    { role: 'user', text: 'Tell me about mangoes' },
+    { role: 'assistant', text: 'Mangoes are tropical fruit.' },
+  ];
+
+  function isContextCheck(body: Record<string, unknown> | null): boolean {
+    return JSON.stringify(body ?? {}).includes('routing classifier');
+  }
+
+  it('includes earlier context only when the check says the message refers to it', async () => {
+    const { fn, calls } = mockFetch((url, init) => {
+      const body = init?.body ? (JSON.parse(String(init.body)) as Record<string, unknown>) : null;
+      if (isContextCheck(body)) {
+        expect(JSON.stringify(body)).toContain('Tell me about mangoes');
+        return geminiResponse('{"use_context":true}');
+      }
+      if (url.includes('generativelanguage.googleapis.com')) return geminiResponse('Because they grow in the tropics.');
+      throw new Error(`unexpected fetch ${url}`);
+    });
+    const responder = makeResponder(activeConfig({ groqApiKey: '' }), fn);
+    const result = await responder.respond(input({ messageId: 'm2', text: 'Why is that?', history }), NOW);
+
+    expect(result.ok).toBe(true);
+    if (result.ok) expect(result.text).toContain('Because they grow in the tropics.');
+    expect(calls).toHaveLength(2);
+    const check = calls[0]!;
+    expect(isContextCheck(check.body)).toBe(true);
+    expect(check.body?.generationConfig).toMatchObject({ temperature: 0, maxOutputTokens: 256 });
+    const main = JSON.stringify(calls[1]!.body);
+    expect(main).toContain('Earlier conversation with this user');
+    expect(main).toContain('Tell me about mangoes');
+    expect(main).toContain('Mangoes are tropical fruit.');
+    expect(main).toContain('Why is that?');
+  });
+
+  it('leaves the answer prompt free of history when the check says standalone', async () => {
+    let mainBody: Record<string, unknown> | null = null;
+    const { fn, calls } = mockFetch((url, init) => {
+      const body = init?.body ? (JSON.parse(String(init.body)) as Record<string, unknown>) : null;
+      if (isContextCheck(body)) return geminiResponse('{"use_context":false}');
+      if (url.includes('generativelanguage.googleapis.com')) {
+        mainBody = body;
+        return geminiResponse('Four.');
+      }
+      throw new Error(`unexpected fetch ${url}`);
+    });
+    const responder = makeResponder(activeConfig({ groqApiKey: '' }), fn);
+    const result = await responder.respond(input({ messageId: 'm2', text: 'What is 2 + 2?', history }), NOW);
+
+    expect(result.ok).toBe(true);
+    expect(calls).toHaveLength(2);
+    expect(JSON.stringify(calls[0]!.body)).toContain('What is 2 + 2?');
+    expect(JSON.stringify(mainBody)).not.toContain('Earlier conversation with this user');
+    expect(JSON.stringify(mainBody)).not.toContain('Mangoes are tropical fruit.');
+    expect(JSON.stringify(mainBody)).not.toContain('Tell me about mangoes');
+  });
+
+  it('fails closed to a standalone answer when the context check is unreadable', async () => {
+    let mainBody: Record<string, unknown> | null = null;
+    const { fn, calls } = mockFetch((url, init) => {
+      const body = init?.body ? (JSON.parse(String(init.body)) as Record<string, unknown>) : null;
+      if (isContextCheck(body)) return geminiResponse('I cannot decide.');
+      if (url.includes('generativelanguage.googleapis.com')) {
+        mainBody = body;
+        return geminiResponse('Fresh answer.');
+      }
+      throw new Error(`unexpected fetch ${url}`);
+    });
+    const responder = makeResponder(activeConfig({ groqApiKey: '' }), fn);
+    const result = await responder.respond(input({ messageId: 'm2', text: 'New topic entirely', history }), NOW);
+
+    expect(result.ok).toBe(true);
+    expect(calls).toHaveLength(2);
+    expect(JSON.stringify(mainBody)).not.toContain('Earlier conversation with this user');
+    expect(JSON.stringify(mainBody)).not.toContain('Mangoes are tropical fruit.');
+  });
+
+  it('does not call the context check when there is no candidate history', async () => {
+    const { fn, calls } = mockFetch((url) => {
+      if (url.includes('generativelanguage.googleapis.com')) return geminiResponse('Plain answer.');
+      throw new Error(`unexpected fetch ${url}`);
+    });
+    const responder = makeResponder(activeConfig({ groqApiKey: '' }), fn);
+    const result = await responder.respond(input({ messageId: 'm2', text: 'Hello there' }), NOW);
+    expect(result.ok).toBe(true);
+    expect(calls).toHaveLength(1);
+    expect(isContextCheck(calls[0]!.body)).toBe(false);
+  });
+
+  it('reserves both provider calls against the per-minute cap when context is available', async () => {
+    const { fn, calls } = mockFetch((url, init) => {
+      const body = init?.body ? (JSON.parse(String(init.body)) as Record<string, unknown>) : null;
+      if (isContextCheck(body)) return geminiResponse('{"use_context":false}');
+      return geminiResponse('Answer.');
+    });
+    const responder = makeResponder(
+      activeConfig({ groqApiKey: '', minuteRequestLimit: 2 }),
+      fn,
+    );
+    const first = await responder.respond(input({ messageId: 'm1', text: 'Why?', history }), NOW);
+    expect(first.ok).toBe(true);
+    expect(calls).toHaveLength(2);
+
+    const second = await responder.respond(input({ messageId: 'm2', text: 'Fresh question' }), NOW + 1000);
+    expect(second).toEqual({ ok: false, reason: 'minute_limit' });
+    expect(calls).toHaveLength(2);
+  });
+
+  it('cleans, caps and truncates history before sending it to providers', () => {
+    expect(parseContextDecision('{"use_context":true}')).toBe(true);
+    expect(parseContextDecision('```json\n{"use_context": false}\n```')).toBe(false);
+    expect(parseContextDecision('{"needs_context":true}')).toBe(true);
+    expect(parseContextDecision('true')).toBe(true);
+    expect(parseContextDecision('unsure')).toBe(false);
+    expect(parseContextDecision('')).toBe(false);
+
+    const many: AiHistoryMessage[] = Array.from({ length: 8 }, (_, i) => ({
+      role: i % 2 === 0 ? 'user' : 'assistant',
+      text: `message-${i}`,
+    }));
+    expect(selectHistory(many, 4, 10_000).map((m) => m.text)).toEqual([
+      'message-4',
+      'message-5',
+      'message-6',
+      'message-7',
+    ]);
+    expect(selectHistory([{ role: 'user', text: 'abcdefghij' }, { role: 'assistant', text: 'klmnopqrst' }], 10, 12)).toEqual([
+      { role: 'assistant', text: 'klmnopqrst' },
+    ]);
+    expect(selectHistory(many, 0, 10_000)).toEqual([]);
+    expect(selectHistory(undefined, 10, 10_000)).toEqual([]);
   });
 });
 
